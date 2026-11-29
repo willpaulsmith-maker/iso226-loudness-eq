@@ -1,0 +1,23 @@
+# ISO 226 Loudness EQ
+
+System-wide ISO 226:2003 (Fletcher-Munson) loudness compensation for Windows 11, with a listening-level slider (10-120 dB SPL).
+A single exe (`ISO226Loudness.exe`) embeds a Windows Audio Processing Object (APO) DLL, installs it, and attaches it to the playback devices you tick.
+
+## Layout
+- `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad fit, headroom / keep-level soft clip)
+- `apo/iso226_apo.cpp` - the APO COM DLL (aggregation, registry-driven live settings, log to `C:\ProgramData\ISO226APO\apo.log`)
+- `apo/iso226_setup.cpp` - Win32 installer/controller GUI (embeds the DLL as resource 101)
+- `apo/sdk_shim/` - stub `audioenginebaseapo.h` for mingw builds
+- `docs/` - user manual (PDF) and the script that generates it
+- `legacy/` - original Python controller and older build scripts
+
+## Build (Linux/WSL, mingw-w64)
+```
+cd apo && bash build_setup.sh     # produces ISO226Loudness.exe
+```
+
+## Troubleshooting notes
+- If nothing is processed on a device, untick **Disable all sound effects** (mmsys.cpl > device > Enhancements). Windows then skips all effects (`FxProperties {1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5 = 1`).
+- `C:\ProgramData\ISO226APO\status.txt` reports driver presence/loadability, settings and device effect entries.
+- Unsigned APO requires `DisableProtectedAudioDG=1` (set by Attach, restored by Uninstall).
+- Exclusive-mode / ASIO / bitstream playback bypasses system effects.

@@ -1,0 +1,541 @@
+// iso226_apo.cpp - system-effect Audio Processing Object applying ISO 226
+// equal-loudness compensation. Build with MSVC + Windows SDK (see build.bat).
+//
+//   CLSID {48A686E6-241A-428D-B4B5-677587FBA0A1}
+//   Settings: HKLM\SOFTWARE\ISO226APO (DWORDs, live-reloaded)
+//     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate
+//
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <unknwn.h>
+#include <audioenginebaseapo.h>
+
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include <vector>
+
+#include "iso226_dsp.h"
+
+// {48A686E6-241A-428D-B4B5-677587FBA0A1}
+static const CLSID CLSID_ISO226APO =
+    {0x48a686e6, 0x241a, 0x428d, {0xb4, 0xb5, 0x67, 0x75, 0x87, 0xfb, 0xa0, 0xa1}};
+#define CLSID_STR L"{48A686E6-241A-428D-B4B5-677587FBA0A1}"
+#define SETTINGS_KEY L"SOFTWARE\\ISO226APO"
+
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (defined here to avoid pulling in ksmedia.h)
+static const GUID kSubtypeFloat =
+    {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+
+static HINSTANCE g_hInst = nullptr;
+
+// Diagnostic log (non-real-time paths only; capped at 1 MB). Dir is created by the installer.
+static void Log(const char* fmt, ...) {
+    HANDLE f = CreateFileW(L"C:\\ProgramData\\ISO226APO\\apo.log", FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz = {};
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart < (1 << 20)) {
+        char buf[600];
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        int n = snprintf(buf, sizeof(buf), "%02d:%02d:%02d.%03d pid=%lu tid=%lu ", t.wHour, t.wMinute,
+                         t.wSecond, t.wMilliseconds, GetCurrentProcessId(), GetCurrentThreadId());
+        va_list ap;
+        va_start(ap, fmt);
+        n += vsnprintf(buf + n, sizeof(buf) - n - 2, fmt, ap);
+        va_end(ap);
+        if (n > (int)sizeof(buf) - 3) n = sizeof(buf) - 3;
+        buf[n++] = '\r';
+        buf[n++] = '\n';
+        DWORD w;
+        WriteFile(f, buf, n, &w, nullptr);
+    }
+    CloseHandle(f);
+}
+static void LogGuid(const char* what, REFIID r) {
+    wchar_t g[64] = L"";
+    StringFromGUID2(r, g, 64);
+    Log("%s %ls", what, g);
+}
+static std::atomic<long> g_objects{0};
+static std::atomic<long> g_locks{0};
+
+// ---------------------------------------------------------------------------
+static bool IsFloat32(const UNCOMPRESSEDAUDIOFORMAT& f) {
+    return IsEqualGUID(f.guidFormatType, kSubtypeFloat) &&
+           f.dwBytesPerSampleContainer == 4 && f.dwValidBitsPerSample == 32 &&
+           f.dwSamplesPerFrame >= 1 && f.dwSamplesPerFrame <= 16;
+}
+
+static DWORD ReadDword(HKEY k, const wchar_t* name, DWORD def) {
+    DWORD v = 0, sz = sizeof(v), type = 0;
+    if (k && RegQueryValueExW(k, name, nullptr, &type, (LPBYTE)&v, &sz) == ERROR_SUCCESS &&
+        type == REG_DWORD)
+        return v;
+    return def;
+}
+
+// ---------------------------------------------------------------------------
+class ISO226APO final : public IAudioProcessingObject,
+                        public IAudioProcessingObjectRT,
+                        public IAudioProcessingObjectConfiguration,
+                        public IAudioSystemEffects {
+public:
+    explicit ISO226APO(IUnknown* outer = nullptr) : m_outer(outer) {
+        m_inner.o = this;
+        Log("ISO226APO constructed (aggregated=%d)", outer ? 1 : 0);
+        InitializeCriticalSection(&m_cs);
+        m_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        m_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        m_reg = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        ++g_objects;
+    }
+
+    // ---- IUnknown (supports COM aggregation: the audio engine creates us with an outer unknown) ----
+    struct InnerUnk final : IUnknown {
+        ISO226APO* o = nullptr;
+        STDMETHODIMP QueryInterface(REFIID r, void** p) override { return o->InnerQI(r, p); }
+        STDMETHODIMP_(ULONG) AddRef() override { return o->InnerAddRef(); }
+        STDMETHODIMP_(ULONG) Release() override { return o->InnerRelease(); }
+    } m_inner;
+    IUnknown* m_outer = nullptr;
+
+    // Non-delegating versions (identity / lifetime of the object itself)
+    HRESULT InnerQI(REFIID riid, void** ppv) {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (riid == __uuidof(IUnknown)) {
+            *ppv = static_cast<IUnknown*>(&m_inner);
+            LogGuid("QI ok", riid);
+            InnerAddRef();
+            return S_OK;
+        }
+        if (riid == __uuidof(IAudioProcessingObject))
+            *ppv = static_cast<IAudioProcessingObject*>(this);
+        else if (riid == __uuidof(IAudioProcessingObjectRT))
+            *ppv = static_cast<IAudioProcessingObjectRT*>(this);
+        else if (riid == __uuidof(IAudioProcessingObjectConfiguration))
+            *ppv = static_cast<IAudioProcessingObjectConfiguration*>(this);
+        else if (riid == __uuidof(IAudioSystemEffects))
+            *ppv = static_cast<IAudioSystemEffects*>(this);
+        else {
+            LogGuid("QI unsupported", riid);
+            return E_NOINTERFACE;
+        }
+        LogGuid("QI ok", riid);
+        reinterpret_cast<IUnknown*>(*ppv)->AddRef();  // delegating AddRef (-> outer when aggregated)
+        return S_OK;
+    }
+    ULONG InnerAddRef() { return ++m_ref; }
+    ULONG InnerRelease() {
+        long r = --m_ref;
+        if (r == 0) delete this;
+        return r;
+    }
+
+    // Delegating versions (what the interface pointers expose)
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        return m_outer ? m_outer->QueryInterface(riid, ppv) : InnerQI(riid, ppv);
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return m_outer ? m_outer->AddRef() : InnerAddRef(); }
+    STDMETHODIMP_(ULONG) Release() override { return m_outer ? m_outer->Release() : InnerRelease(); }
+
+    // ---- IAudioProcessingObject ----
+    STDMETHODIMP Reset() override {
+        m_resetState = true;
+        return S_OK;
+    }
+    STDMETHODIMP GetLatency(HNSTIME* pTime) override {
+        if (!pTime) return E_POINTER;
+        *pTime = 0;
+        return S_OK;
+    }
+    STDMETHODIMP GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProps) override {
+        Log("GetRegistrationProperties");
+        if (!ppRegProps) return E_POINTER;
+        const UINT32 nIf = 4;
+        const size_t cb = sizeof(APO_REG_PROPERTIES) + (nIf - 1) * sizeof(IID);
+        auto* p = (APO_REG_PROPERTIES*)CoTaskMemAlloc(cb);
+        if (!p) return E_OUTOFMEMORY;
+        ZeroMemory(p, cb);
+        p->clsid = CLSID_ISO226APO;
+        p->Flags = (APO_FLAG)(APO_FLAG_INPLACE | APO_FLAG_SAMPLESPERFRAME_MUST_MATCH |
+                              APO_FLAG_FRAMESPERSECOND_MUST_MATCH |
+                              APO_FLAG_BITSPERSAMPLE_MUST_MATCH);
+        wcscpy_s(p->szFriendlyName, L"ISO 226 Loudness Compensation");
+        wcscpy_s(p->szCopyrightInfo, L"Public domain");
+        p->u32MajorVersion = 1;
+        p->u32MinorVersion = 0;
+        p->u32MinInputConnections = p->u32MaxInputConnections = 1;
+        p->u32MinOutputConnections = p->u32MaxOutputConnections = 1;
+        p->u32MaxInstances = 0xFFFFFFFF;
+        p->u32NumAPOInterfaces = nIf;
+        p->iidAPOInterfaceList[0] = __uuidof(IAudioProcessingObject);
+        p->iidAPOInterfaceList[1] = __uuidof(IAudioProcessingObjectRT);
+        p->iidAPOInterfaceList[2] = __uuidof(IAudioProcessingObjectConfiguration);
+        p->iidAPOInterfaceList[3] = __uuidof(IAudioSystemEffects);
+        *ppRegProps = p;
+        return S_OK;
+    }
+    STDMETHODIMP Initialize(UINT32 cb, BYTE*) override {
+        Log("Initialize cbData=%u", cb);
+        if (!m_thread) {
+            m_thread = CreateThread(nullptr, 0, &ISO226APO::WorkerThunk, this, 0, nullptr);
+        }
+        return S_OK;
+    }
+    STDMETHODIMP IsInputFormatSupported(IAudioMediaType* pOut, IAudioMediaType* pReq,
+                                        IAudioMediaType** ppSupported) override {
+        return CheckFormat(pOut, pReq, ppSupported);
+    }
+    STDMETHODIMP IsOutputFormatSupported(IAudioMediaType* pIn, IAudioMediaType* pReq,
+                                         IAudioMediaType** ppSupported) override {
+        return CheckFormat(pIn, pReq, ppSupported);
+    }
+    STDMETHODIMP GetInputChannelCount(UINT32* pu32) override {
+        if (!pu32) return E_POINTER;
+        *pu32 = m_ch ? m_ch : 2;
+        return S_OK;
+    }
+
+    // ---- IAudioProcessingObjectConfiguration ----
+    STDMETHODIMP LockForProcess(UINT32 nIn, APO_CONNECTION_DESCRIPTOR** ppIn, UINT32 nOut,
+                                APO_CONNECTION_DESCRIPTOR** ppOut) override {
+        if (nIn != 1 || nOut != 1 || !ppIn || !ppOut || !ppIn[0] || !ppIn[0]->pFormat)
+            return E_INVALIDARG;
+        UNCOMPRESSEDAUDIOFORMAT fmt = {};
+        HRESULT hr = ppIn[0]->pFormat->GetUncompressedAudioFormat(&fmt);
+        Log("LockForProcess hr=0x%08lx ch=%lu bytes=%lu valid=%lu fs=%.0f type=%08lx", (unsigned long)hr,
+            fmt.dwSamplesPerFrame, fmt.dwBytesPerSampleContainer, fmt.dwValidBitsPerSample,
+            (double)fmt.fFramesPerSecond, fmt.guidFormatType.Data1);
+        if (FAILED(hr)) return hr;
+        if (!IsFloat32(fmt)) return APOERR_FORMAT_NOT_SUPPORTED;
+
+        m_ch = fmt.dwSamplesPerFrame;
+        m_state.assign((size_t)m_ch * iso226::NB * 2, 0.0);
+        m_fs.store(fmt.fFramesPerSecond);
+        m_localVer = 0;  // force pull of fresh coefficients
+        m_local = iso226::Coeffs();
+        SetEvent(m_wake);  // worker redesigns for this sample rate
+        m_locked = true;
+        Log("LockForProcess OK");
+        return S_OK;
+    }
+    STDMETHODIMP UnlockForProcess() override {
+        Log("UnlockForProcess");
+        m_locked = false;
+        return S_OK;
+    }
+
+    // ---- IAudioProcessingObjectRT (real-time thread: no allocation, no blocking) ----
+    STDMETHODIMP_(void) APOProcess(UINT32 nIn, APO_CONNECTION_PROPERTY** ppIn, UINT32 nOut,
+                                   APO_CONNECTION_PROPERTY** ppOut) override {
+        if (!m_loggedProc.exchange(true)) Log("first APOProcess frames=%u flags=%d", ppIn && ppIn[0] ? ppIn[0]->u32ValidFrameCount : 0, ppIn && ppIn[0] ? (int)ppIn[0]->u32BufferFlags : -1);
+        if (nIn < 1 || nOut < 1 || !ppIn || !ppOut) return;
+        APO_CONNECTION_PROPERTY* ci = ppIn[0];
+        APO_CONNECTION_PROPERTY* co = ppOut[0];
+        co->u32ValidFrameCount = ci->u32ValidFrameCount;
+        co->u32BufferFlags = ci->u32BufferFlags;
+
+        if (ci->u32BufferFlags == BUFFER_SILENT) {
+            std::fill(m_state.begin(), m_state.end(), 0.0);  // let filter tails die
+            return;
+        }
+        if (ci->u32BufferFlags != BUFFER_VALID || m_ch == 0) return;
+
+        const UINT32 frames = ci->u32ValidFrameCount;
+        float* src = reinterpret_cast<float*>(ci->pBuffer);
+        float* dst = reinterpret_cast<float*>(co->pBuffer);
+        if (src != dst) memcpy(dst, src, (size_t)frames * m_ch * sizeof(float));
+
+        PullCoeffs();
+        if (m_resetState.exchange(false)) std::fill(m_state.begin(), m_state.end(), 0.0);
+        Filter(dst, frames);
+    }
+    STDMETHODIMP_(UINT32) CalcInputFrames(UINT32 out) override { return out; }
+    STDMETHODIMP_(UINT32) CalcOutputFrames(UINT32 in) override { return in; }
+
+private:
+    ~ISO226APO() {
+        if (m_thread) {
+            SetEvent(m_stop);
+            WaitForSingleObject(m_thread, 2000);
+            CloseHandle(m_thread);
+        }
+        CloseHandle(m_stop);
+        CloseHandle(m_wake);
+        CloseHandle(m_reg);
+        DeleteCriticalSection(&m_cs);
+        --g_objects;
+    }
+
+    HRESULT CheckFormat(IAudioMediaType* pOther, IAudioMediaType* pReq,
+                        IAudioMediaType** ppSupported) {
+        HRESULT hr = CheckFormatImpl(pOther, pReq, ppSupported);
+        Log("CheckFormat -> 0x%08lx", (unsigned long)hr);
+        return hr;
+    }
+    HRESULT CheckFormatImpl(IAudioMediaType* pOther, IAudioMediaType* pReq,
+                            IAudioMediaType** ppSupported) {
+        if (!pReq || !ppSupported) return E_POINTER;
+        *ppSupported = nullptr;
+        UNCOMPRESSEDAUDIOFORMAT f = {};
+        HRESULT hrf = pReq->GetUncompressedAudioFormat(&f);
+        Log("requested fmt hr=0x%08lx ch=%lu bytes=%lu valid=%lu fs=%.0f type=%08lx other=%s", (unsigned long)hrf,
+            f.dwSamplesPerFrame, f.dwBytesPerSampleContainer, f.dwValidBitsPerSample, (double)f.fFramesPerSecond,
+            f.guidFormatType.Data1, pOther ? "yes" : "no");
+        if (FAILED(hrf) || !IsFloat32(f)) return APOERR_FORMAT_NOT_SUPPORTED;
+        if (pOther) {  // in-place: both sides must agree on channels + rate
+            UNCOMPRESSEDAUDIOFORMAT o = {};
+            if (FAILED(pOther->GetUncompressedAudioFormat(&o)) ||
+                o.dwSamplesPerFrame != f.dwSamplesPerFrame ||
+                o.fFramesPerSecond != f.fFramesPerSecond)
+                return APOERR_FORMAT_NOT_SUPPORTED;
+        }
+        pReq->AddRef();
+        *ppSupported = pReq;
+        return S_OK;
+    }
+
+    // Copy newer coefficients if the worker has published some (never blocks).
+    void PullCoeffs() {
+        if (TryEnterCriticalSection(&m_cs)) {
+            if (m_pendingVer != m_localVer) {
+                m_local = m_pending;
+                m_localVer = m_pendingVer;
+            }
+            LeaveCriticalSection(&m_cs);
+        }
+    }
+
+    void Filter(float* buf, UINT32 frames) {
+        const int n = m_local.n;
+        const double pre = m_local.pre;
+        if (n == 0 && pre == 1.0) return;  // bypass
+        const UINT32 ch = m_ch;
+        for (UINT32 i = 0; i < frames; ++i) {
+            for (UINT32 c = 0; c < ch; ++c) {
+                double x = (double)buf[i * ch + c] * pre;
+                double* z = &m_state[(size_t)c * iso226::NB * 2];
+                for (int k = 0; k < n; ++k) {
+                    const iso226::Biquad& q = m_local.bq[k];
+                    const double y = q.b0 * x + z[2 * k];
+                    z[2 * k] = q.b1 * x - q.a1 * y + z[2 * k + 1];
+                    z[2 * k + 1] = q.b2 * x - q.a2 * y;
+                    x = y;
+                }
+                if (x > 4.0) x = 4.0;  // sanity clamp; never emit runaway values
+                if (x < -4.0) x = -4.0;
+                if (m_local.softclip) {  // gentle limiter above -0.4 dBFS instead of hard clipping
+                    const double ax = x < 0 ? -x : x;
+                    if (ax > 0.95) {
+                        const double y = 0.95 + 0.05 * std::tanh((ax - 0.95) / 0.05);
+                        x = x < 0 ? -y : y;
+                    }
+                }
+                buf[i * ch + c] = (float)x;
+            }
+        }
+    }
+
+    // ---- worker: watches the registry, redesigns the filters ----
+    static DWORD WINAPI WorkerThunk(LPVOID p) {
+        static_cast<ISO226APO*>(p)->Worker();
+        return 0;
+    }
+
+    void Worker() {
+        HKEY key = nullptr;
+        bool armed = false;
+        HANDLE waits[3] = {m_stop, m_reg, m_wake};
+        Redesign(key);
+        for (;;) {
+            if (!key &&
+                RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS_KEY, 0,
+                              KEY_READ | KEY_NOTIFY | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS)
+                Redesign(key);
+            if (key && !armed)
+                armed = RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, m_reg,
+                                                TRUE) == ERROR_SUCCESS;
+            DWORD r = WaitForMultipleObjects(3, waits, FALSE, key ? INFINITE : 2000);
+            if (r == WAIT_OBJECT_0) break;                    // stop
+            if (r == WAIT_OBJECT_0 + 1) armed = false;        // registry changed
+            if (r != WAIT_TIMEOUT) Redesign(key);
+        }
+        if (key) RegCloseKey(key);
+    }
+
+    void Redesign(HKEY key) {
+        iso226::Params p;
+        p.listen = (int)ReadDword(key, L"ListenDb", 60);
+        p.ref = (int)ReadDword(key, L"RefDb", 83);
+        p.strength = (int)ReadDword(key, L"StrengthPct", 100);
+        p.limit = (int)ReadDword(key, L"LimitDb", 15);
+        p.enabled = (int)ReadDword(key, L"Enabled", 1);
+        p.extrapolate = (int)ReadDword(key, L"Extrapolate", 1);
+        p.keepLevel = (int)ReadDword(key, L"KeepLevel", 1);
+        p.listen = std::min(std::max(p.listen, 0), 140);
+        p.ref = std::min(std::max(p.ref, 0), 140);
+        p.strength = std::min(std::max(p.strength, 0), 100);
+        p.limit = std::min(std::max(p.limit, 0), 40);
+
+        double fs = m_fs.load();
+        if (fs <= 0) fs = 48000.0;
+        iso226::Coeffs c;
+        iso226::design(p, fs, c);
+        EnterCriticalSection(&m_cs);
+        m_pending = c;
+        ++m_pendingVer;
+        LeaveCriticalSection(&m_cs);
+    }
+
+    std::atomic<long> m_ref{1};
+    CRITICAL_SECTION m_cs;
+    HANDLE m_stop = nullptr, m_wake = nullptr, m_reg = nullptr, m_thread = nullptr;
+
+    std::atomic<double> m_fs{48000.0};
+    UINT32 m_ch = 0;
+    bool m_locked = false;
+    std::atomic<bool> m_resetState{false};
+    std::atomic<bool> m_loggedProc{false};
+
+    iso226::Coeffs m_pending;       // guarded by m_cs
+    unsigned m_pendingVer = 0;      // guarded by m_cs
+    iso226::Coeffs m_local;         // RT thread only
+    unsigned m_localVer = 0;        // RT thread only
+    std::vector<double> m_state;    // RT thread only: 2 doubles per biquad per channel
+};
+
+// ---------------------------------------------------------------------------
+class Factory final : public IClassFactory {
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IClassFactory)) {
+            LogGuid("Factory QI ok", riid);
+            *ppv = static_cast<IClassFactory*>(this);
+            AddRef();
+            return S_OK;
+        }
+        LogGuid("Factory QI UNSUPPORTED", riid);
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }   // static lifetime
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override {
+        LogGuid("CreateInstance riid", riid);
+        if (outer && !(riid == __uuidof(IUnknown))) { Log("CreateInstance: aggregation needs IUnknown"); return CLASS_E_NOAGGREGATION; }
+        auto* o = new (std::nothrow) ISO226APO(outer);
+        if (!o) { Log("CreateInstance: out of memory"); return E_OUTOFMEMORY; }
+        HRESULT hr = o->InnerQI(riid, ppv);
+        o->InnerRelease();
+        Log("CreateInstance -> 0x%08lx", (unsigned long)hr);
+        return hr;
+    }
+    STDMETHODIMP LockServer(BOOL lock) override {
+        lock ? ++g_locks : --g_locks;
+        return S_OK;
+    }
+};
+static Factory g_factory;
+
+// ---------------------------------------------------------------------------
+// Registration (regsvr32 iso226_apo.dll, run elevated)
+static bool SetKeyValue(const wchar_t* sub, const wchar_t* name, DWORD type, const void* data,
+                        DWORD cb) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY,
+                        nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return false;
+    LONG r = RegSetValueExW(k, name, 0, type, (const BYTE*)data, cb);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+static bool SetStr(const wchar_t* sub, const wchar_t* name, const wchar_t* v) {
+    return SetKeyValue(sub, name, REG_SZ, v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
+}
+static bool SetDw(const wchar_t* sub, const wchar_t* name, DWORD v) {
+    return SetKeyValue(sub, name, REG_DWORD, &v, sizeof(v));
+}
+static bool DeleteTree(const wchar_t* parent, const wchar_t* child) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, parent, 0,
+                      DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE | KEY_SET_VALUE |
+                          KEY_WOW64_64KEY,
+                      &k) != ERROR_SUCCESS)
+        return false;
+    LONG r = RegDeleteTreeW(k, child);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+
+STDAPI DllRegisterServer() {
+    wchar_t path[MAX_PATH];
+    if (!GetModuleFileNameW(g_hInst, path, MAX_PATH)) return E_FAIL;
+    const wchar_t* clsKey = L"SOFTWARE\\Classes\\CLSID\\" CLSID_STR;
+    const wchar_t* inproc = L"SOFTWARE\\Classes\\CLSID\\" CLSID_STR L"\\InprocServer32";
+    const wchar_t* apoKey = L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\" CLSID_STR;
+    bool ok = SetStr(clsKey, nullptr, L"ISO 226 Loudness Compensation") &&
+              SetStr(inproc, nullptr, path) && SetStr(inproc, L"ThreadingModel", L"Both") &&
+              SetStr(apoKey, L"FriendlyName", L"ISO 226 Loudness Compensation") &&
+              SetStr(apoKey, L"Copyright", L"Public domain") &&
+              SetDw(apoKey, L"MajorVersion", 1) && SetDw(apoKey, L"MinorVersion", 0) &&
+              SetDw(apoKey, L"Flags", 0xF) &&  // INPLACE | the three MUST_MATCH flags
+              SetDw(apoKey, L"MinInputConnections", 1) && SetDw(apoKey, L"MaxInputConnections", 1) &&
+              SetDw(apoKey, L"MinOutputConnections", 1) && SetDw(apoKey, L"MaxOutputConnections", 1) &&
+              SetDw(apoKey, L"MaxInstances", 0xFFFFFFFF) && SetDw(apoKey, L"NumAPOInterfaces", 4) &&
+              SetStr(apoKey, L"APOInterface0", L"{FD7F2B29-24D0-4b5c-B177-592C39F9CA10}") &&
+              SetStr(apoKey, L"APOInterface1", L"{9E1D6A6D-DDBC-4E95-A4C7-AD64BA37846C}") &&
+              SetStr(apoKey, L"APOInterface2", L"{0E5ED805-ABA6-49c3-8F9A-2B8C889C4FA8}") &&
+              SetStr(apoKey, L"APOInterface3", L"{5FA00F27-ADD6-499a-8A9D-6B98521FA75B}");
+    // Default settings (only create if absent so re-registering keeps your values)
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &k) ==
+        ERROR_SUCCESS) {
+        RegCloseKey(k);
+    } else {
+        ok = ok && SetDw(SETTINGS_KEY, L"ListenDb", 60) && SetDw(SETTINGS_KEY, L"RefDb", 83) &&
+             SetDw(SETTINGS_KEY, L"StrengthPct", 100) && SetDw(SETTINGS_KEY, L"LimitDb", 15) &&
+             SetDw(SETTINGS_KEY, L"Enabled", 1) && SetDw(SETTINGS_KEY, L"Extrapolate", 1);
+    }
+    return ok ? S_OK : E_ACCESSDENIED;
+}
+
+STDAPI DllUnregisterServer() {
+    DeleteTree(L"SOFTWARE\\Classes\\CLSID", CLSID_STR);
+    DeleteTree(L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects", CLSID_STR);
+    return S_OK;  // settings key left in place on purpose
+}
+
+STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
+    LogGuid("DllGetClassObject clsid", rclsid);
+    if (!ppv) return E_POINTER;
+    if (rclsid != CLSID_ISO226APO) {
+        Log("DllGetClassObject: CLSID mismatch");
+        *ppv = nullptr;
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    LogGuid("DllGetClassObject riid", riid);
+    HRESULT hr = g_factory.QueryInterface(riid, ppv);
+    Log("DllGetClassObject -> 0x%08lx", (unsigned long)hr);
+    return hr;
+}
+
+STDAPI DllCanUnloadNow() { return (g_objects == 0 && g_locks == 0) ? S_OK : S_FALSE; }
+
+BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_hInst = h;
+        DisableThreadLibraryCalls(h);
+        wchar_t exe[MAX_PATH] = L"?";
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        Log("DLL loaded into %ls", exe);
+    }
+    return TRUE;
+}
