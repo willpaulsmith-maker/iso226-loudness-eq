@@ -88,8 +88,18 @@ inline void targetGains(const Params& p, double* t) {
         t[i] = std::min(lim, std::max(-lim, s * (deviation(i, listen) - deviation(i, ref))));
 }
 
-// Fit a cascade of peaking biquads (1/3-octave, Q=4.32) to the target curve.
-// If fitErrDb is non-null it receives the worst |target - response| at the table freqs.
+// Fit a cascade of peaking biquads to the target curve: one band at each of the 29 table
+// frequencies, Q 2.15 (about 2/3 octave, so neighbours overlap and the sum is smooth), gains by
+// least squares on a grid of 4 points per third octave from 20 Hz to 12.5 kHz, the target between
+// table frequencies interpolated in dB over log f. A peaking filter's dB response is close to
+// proportional to its gain, so with a fixed unit-gain basis B the gains are g = P t,
+// P = (B'B + lambda I)^-1 B', plus a few correction passes g += P (t - R(g)). (Until 2026-11-29 it
+// was Q 4.32 fitted at the table frequencies only, which left dips of up to 2.8 dB between them.)
+// If fitErrDb is non-null it receives the worst |target - response| on the grid.
+// Same maths as pc_loudness.c in Surround Bridge / Surround Player.
+constexpr double BAND_Q = 2.15;
+constexpr int NG = 4 * (NB - 1) + 1;
+
 inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = nullptr) {
     out = Coeffs();
     if (fitErrDb) *fitErrDb = 0;
@@ -102,32 +112,77 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     for (int i = 0; i < NB; ++i)
         if (FREQ[i] < 0.45 * fs) idx[m++] = i;
 
-    const double Q = 4.32, lim = p.limit * 2.0 + 6.0;
-    double g[NB] = {0};
-    Biquad tmp[NB];
-    for (int it = 0; it < 80; ++it) {
-        for (int k = 0; k < m; ++k) tmp[k] = peaking(FREQ[idx[k]], fs, g[k], Q);
-        double step[NB];
-        for (int k = 0; k < m; ++k) {
-            const double w = 2.0 * PI * FREQ[idx[k]] / fs;
-            double R = 0;
-            for (int j = 0; j < m; ++j) R += magDb(tmp[j], w);
-            step[k] = 0.5 * (t[idx[k]] - R);
-        }
-        for (int k = 0; k < m; ++k) g[k] = std::min(lim, std::max(-lim, g[k] + step[k]));
+    // the grid and the target on it
+    double wg[NG], tg[NG];
+    int ng = 0;
+    for (int k = 0; k < NG; ++k) {
+        const double pos = k / 4.0, f = FREQ[0] * std::pow(FREQ[NB - 1] / FREQ[0], pos / (NB - 1));
+        if (f >= 0.45 * fs) break;
+        const int i = std::min((int)pos, NB - 2);
+        const double x = pos - i;
+        wg[ng] = 2.0 * PI * f / fs;
+        tg[ng] = t[i] + x * (t[i + 1] - t[i]);
+        ++ng;
     }
 
-    for (int k = 0; k < m; ++k) tmp[k] = peaking(FREQ[idx[k]], fs, g[k], Q);
-
-    if (fitErrDb) {
-        double worst = 0;
-        for (int k = 0; k < m; ++k) {
-            const double w = 2.0 * PI * FREQ[idx[k]] / fs;
-            double R = 0;
-            for (int j = 0; j < m; ++j) R += magDb(tmp[j], w);
-            worst = std::max(worst, std::fabs(t[idx[k]] - R));
+    // P = (B'B + lambda I)^-1 B' with B the unit-gain responses
+    static thread_local double B[NG][NB], P[NB][NG];
+    double M[NB][2 * NB];
+    for (int j = 0; j < m; ++j) {
+        const Biquad q = peaking(FREQ[idx[j]], fs, 6.0, BAND_Q);
+        for (int k = 0; k < ng; ++k) B[k][j] = magDb(q, wg[k]) / 6.0;
+    }
+    for (int a = 0; a < m; ++a)
+        for (int b = 0; b < 2 * m; ++b) {
+            double v = 0;
+            if (b < m) {
+                for (int k = 0; k < ng; ++k) v += B[k][a] * B[k][b];
+                if (a == b) v += 0.01;
+            } else {
+                v = (b - m == a) ? 1.0 : 0.0;
+            }
+            M[a][b] = v;
         }
-        *fitErrDb = worst;
+    for (int c = 0; c < m; ++c) {   // Gauss-Jordan
+        int piv = c;
+        for (int a = c + 1; a < m; ++a)
+            if (std::fabs(M[a][c]) > std::fabs(M[piv][c])) piv = a;
+        if (piv != c)
+            for (int b = 0; b < 2 * m; ++b) std::swap(M[c][b], M[piv][b]);
+        const double d = M[c][c];
+        for (int b = 0; b < 2 * m; ++b) M[c][b] /= d;
+        for (int a = 0; a < m; ++a)
+            if (a != c && M[a][c] != 0) {
+                const double f = M[a][c];
+                for (int b = 0; b < 2 * m; ++b) M[a][b] -= f * M[c][b];
+            }
+    }
+    for (int j = 0; j < m; ++j)
+        for (int k = 0; k < ng; ++k) {
+            double v = 0;
+            for (int a = 0; a < m; ++a) v += M[j][m + a] * B[k][a];
+            P[j][k] = v;
+        }
+
+    const double lim = p.limit * 2.0 + 6.0;
+    double g[NB] = {0}, res[NG];
+    Biquad tmp[NB];
+    for (int it = 0; it <= 4; ++it) {
+        for (int k = 0; k < m; ++k) tmp[k] = peaking(FREQ[idx[k]], fs, g[k], BAND_Q);
+        double worst = 0;
+        for (int k = 0; k < ng; ++k) {
+            double R = 0;
+            for (int j = 0; j < m; ++j) R += magDb(tmp[j], wg[k]);
+            res[k] = tg[k] - R;
+            worst = std::max(worst, std::fabs(res[k]));
+        }
+        if (fitErrDb) *fitErrDb = worst;
+        if (it == 4) break;
+        for (int j = 0; j < m; ++j) {
+            double d = 0;
+            for (int k = 0; k < ng; ++k) d += P[j][k] * res[k];
+            g[j] = std::min(lim, std::max(-lim, g[j] + d));
+        }
     }
 
     // Headroom: find the peak of the whole cascade on a log grid.
@@ -147,8 +202,12 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
         out.pre = std::pow(10.0, -peak / 20.0);
     }
 
-    for (int k = 0; k < m; ++k)
-        if (std::fabs(g[k]) >= 0.02) out.bq[out.n++] = tmp[k];
+    // All bands or none: the APO keeps filter state per slot k, so dropping a near-zero band would
+    // shift every band above it onto another band's state when the settings change.
+    bool any = false;
+    for (int k = 0; k < m; ++k) any = any || std::fabs(g[k]) >= 0.02;
+    if (any)
+        for (int k = 0; k < m; ++k) out.bq[out.n++] = tmp[k];
 }
 
 }  // namespace iso226

@@ -3,8 +3,12 @@
 System-wide ISO 226:2003 (Fletcher-Munson) loudness compensation for Windows 11, with a listening-level slider (10-120 dB SPL).
 A single exe (`ISO226Loudness.exe`) embeds a Windows Audio Processing Object (APO) DLL, installs it, and attaches it to the playback devices you tick.
 
+**Download the latest build: [bin/ISO226Loudness_v13.exe](bin/ISO226Loudness_v13.exe)** (run it, tick your devices, Install; restart the
+audio service when it asks). v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
+(within 0.3 dB; v12 dipped up to 2.8 dB in the bass between bands). Reinstall from v13 to update the driver.
+
 ## Layout
-- `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad fit, headroom / keep-level soft clip)
+- `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)
 - `apo/iso226_apo.cpp` - the APO COM DLL (aggregation, registry-driven live settings, log to `C:\ProgramData\ISO226APO\apo.log`)
 - `apo/iso226_setup.cpp` - Win32 installer/controller GUI (embeds the DLL as resource 101)
 - `apo/sdk_shim/` - stub `audioenginebaseapo.h` for mingw builds
