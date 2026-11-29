@@ -6,8 +6,9 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import (BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer, Table,
                                 TableStyle, Image, PageBreak, KeepTogether, ListFlowable, ListItem, CondPageBreak)
 
-SP = "/tmp/claude-0/-home-claude/bb0eb20e-cd78-5a49-bead-0a63696f1b9d/scratchpad"
-OUT = "/mnt/user-data/outputs/ISO226_Loudness_User_Manual.pdf"
+import os
+SP = os.path.dirname(os.path.abspath(__file__))   # curves.png lives beside this script
+OUT = os.environ.get("MANUAL_OUT", os.path.join(SP, "ISO226_Loudness_User_Manual.pdf"))
 
 ACCENT = colors.HexColor("#8e2b21")
 INK = colors.HexColor("#222222")
@@ -202,8 +203,10 @@ s.append(P("Use the <b>Enabled</b> tick-box to flip between filtered and unfilte
 s.append(P("How the correction is calculated", h2))
 s.append(P("For each of the 29 ISO 226 frequencies the program computes the sound pressure level needed to match the loudness "
            "of 1 kHz at the listening level and again at the reference level. The difference between the two is the gain, "
-           "limited by Max boost/cut and scaled by Strength. A chain of 1/3-octave peaking filters is fitted to that curve "
-           "and applied to the audio in real time. The fit matches the target to within a small fraction of a dB at the standard's frequencies."))
+           "limited by Max boost/cut and scaled by Strength. A chain of 29 overlapping peaking filters, one at each of those frequencies, is fitted to that "
+           "curve by least squares and applied to the audio in real time. Since version 13 the fit follows the curve between the "
+           "standard's frequencies as well, to within 0.3 dB from 20 Hz to 12.5 kHz (earlier versions dipped by up to 2.8 dB "
+           "between them in the bass); press Attach again with the new version to update the driver."))
 
 # ---------------------------------------------------------------- uninstall
 s.append(CondPageBreak(55 * mm))
@@ -261,7 +264,7 @@ s.append(table([
     ["Diagnostic log", "C:\\ProgramData\\ISO226APO\\apo.log (capped at about 1 MB). Shows stream format, channel count and sample rate when Windows loads the driver"],
     ["Status report", "C:\\ProgramData\\ISO226APO\\status.txt - rewritten whenever the program starts or refreshes: driver file present/loadable, Audio service state, current settings, and every device's effect entries"],
     ["Per-device switch to check", "...\\FxProperties value {1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5 = 1 means Disable all sound effects is ON (the driver will not be used)"],
-    ["Audio processing", "32-bit float shared-mode streams, in-place, cascade of up to 29 peaking biquads (Q = 4.32) designed per sample rate; soft limiter only when Keep overall level is on"]],
+    ["Audio processing", "32-bit float shared-mode streams, in-place, cascade of 29 peaking biquads (Q = 2.15, least-squares fit on a 4-per-third-octave grid) designed per sample rate; soft limiter only when Keep overall level is on"]],
     [48 * mm, W - 48 * mm]))
 
 doc.build(s)
