@@ -789,9 +789,47 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// ------------------------------------------------------------------ silent modes (the installer)
+// --uninstall: what the Uninstall button does, without asking (run by the uninstaller, so removing
+//   the program never leaves the driver attached to a device).
+// --update-driver: if the driver is installed, replace it with the one in this exe and restart
+//   Windows Audio (run after an upgrade, so the new version is what plays; nothing happens on a
+//   fresh install: the user attaches devices in the window).
+static int SilentUninstall() {
+    const std::wstring dir = InstallDir(), dll = dir + L"\\iso226_apo.dll";
+    const bool had = GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
+    RestoreProtectedAudioDG();
+    const int n = RestoreAll();
+    if (had) CallExport(dll, "DllUnregisterServer");
+    if (had || n) RestartAudio();
+    if (had && !DeleteFileW(dll.c_str())) MoveFileExW(dll.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    RemoveDirectoryW(dir.c_str());   // only goes if empty (a .old copy still loaded waits for a reboot)
+    return 0;
+}
+
+static int SilentUpdateDriver() {
+    const std::wstring dll = InstallDir() + L"\\iso226_apo.dll";
+    if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) return 0;   // not installed
+    std::wstring err;
+    if (!InstallDll(err)) return 1;
+    RestartAudio();
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     EnablePriv(SE_TAKE_OWNERSHIP_NAME);
     EnablePriv(SE_RESTORE_NAME);
+    {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        int rc = -1;
+        for (int i = 1; argv && i < argc && rc < 0; ++i) {
+            if (lstrcmpiW(argv[i], L"--uninstall") == 0) rc = SilentUninstall();
+            else if (lstrcmpiW(argv[i], L"--update-driver") == 0) rc = SilentUpdateDriver();
+        }
+        if (argv) LocalFree(argv);
+        if (rc >= 0) return rc;
+    }
     INITCOMMONCONTROLSEX ic = {sizeof(ic), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&ic);
     WNDCLASSW wc = {};

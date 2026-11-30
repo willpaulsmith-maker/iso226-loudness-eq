@@ -1,0 +1,54 @@
+# Builds the program and its installer on Linux (mingw-w64 + NSIS, as installer/build_installer.sh
+# does), then installs and uninstalls the committed bin/ISO226Loudness-Setup-v*.exe on a Windows
+# runner and checks what it leaves behind. The driver isn't attached to a device here (runners
+# have no audio endpoints to speak of), so --update-driver and --uninstall take their no-op paths.
+name: Installer
+
+on:
+  push:
+    branches: [main]
+    paths: ['apo/**', 'installer/**', 'bin/**', 'docs/*.pdf', '.github/workflows/installer.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the program and the installer
+        run: |
+          sudo apt-get install -y -q g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis >/dev/null
+          (cd apo && sh build_setup.sh)
+          sh installer/build_installer.sh "$(ls bin/ISO226Loudness-Setup-v*.exe | sed 's/.*-v\([0-9]*\)\.exe/\1/' | head -1)"
+          ls -la bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ISO226Loudness-built-in-CI
+          path: bin/*.exe
+
+  test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, check, uninstall, check (the committed installer)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem bin\ISO226Loudness-Setup-v*.exe | Select-Object -First 1
+          $dir = Join-Path $env:ProgramFiles 'ISO 226 Loudness'
+          $sm = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\ISO 226 Loudness'
+          $uk = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ISO226Loudness'
+          $fail = @()
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          foreach ($f in 'ISO226Loudness.exe', 'ISO226_Loudness_User_Manual.pdf', 'Uninstall.exe') {
+            if (-not (Test-Path (Join-Path $dir $f))) { $fail += "$f not installed" } }
+          foreach ($f in 'ISO 226 Loudness.lnk', 'User Manual.lnk', 'Uninstall ISO 226 Loudness.lnk') {
+            if (-not (Test-Path (Join-Path $sm $f))) { $fail += "Start menu: $f missing" } }
+          $v = (Get-ItemProperty $uk -ErrorAction SilentlyContinue).DisplayVersion
+          if (-not $v) { $fail += 'no Settings > Apps entry' } else { "Settings > Apps: ISO 226 Loudness Compensation v$v" }
+          if (Test-Path "$env:ProgramFiles\ISO226APO\iso226_apo.dll") { $fail += 'the driver was installed without Attach' }
+          Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S', "_?=$dir" -Wait
+          if (Test-Path (Join-Path $dir 'ISO226Loudness.exe')) { $fail += 'program left after uninstall' }
+          if (Test-Path $sm) { $fail += 'Start menu folder left' }
+          if (Test-Path $uk) { $fail += 'Settings > Apps entry left' }
+          if ($fail) { $fail | ForEach-Object { Write-Error $_ }; exit 1 }
+          'installer ok: installed for all users, shortcuts, Apps entry, uninstalled cleanly'

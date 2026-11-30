@@ -114,11 +114,11 @@ s.append(bullets([
     "and are therefore not affected by this (or any) system-wide effect. Stereo and multichannel (5.1/7.1) shared-mode streams are both processed.",
     "The device's <b>Disable all sound effects</b> option (Sound control panel > device > Enhancements) must be <b>off</b>. "
     "If it is ticked, Windows ignores every effect on that device.",
-    "The file ISO226Loudness.exe. Nothing else needs installing: the driver is built into the program."]))
+    "Either the installer ISO226Loudness-Setup-v&lt;N&gt;.exe (puts the program in Program Files with Start menu shortcuts and an entry in Settings > Apps), or the portable ISO226Loudness_v&lt;N&gt;.exe, which runs as it is. Both are the same program, and the driver is built into it."]))
 s.append(P("Installing", h2))
 s.append(table([
     ["Step", "What to do"],
-    ["1", "Run ISO226Loudness.exe. Accept the User Account Control prompt. If SmartScreen warns about an unknown publisher, choose <b>More info</b> then <b>Run anyway</b> (the program is not code-signed)."],
+    ["1", "Run the installer and accept the User Account Control prompt; at the end, leave <b>Open ISO 226 Loudness now</b> ticked. (Or run the portable ISO226Loudness_v&lt;N&gt;.exe.) Afterwards it is in the Start menu as <b>ISO 226 Loudness</b>. If SmartScreen warns about an unknown publisher, choose <b>More info</b> then <b>Run anyway</b> (it is not code-signed)."],
     ["2", "In the device list at the bottom of the window, tick <b>one</b> playback device to start with. Nothing is ticked when the program opens."],
     ["3", "Press <b>Attach to ticked devices</b> and confirm the dialog. The program installs the driver, attaches it to the ticked device(s) and restarts the Windows Audio service. Sound drops for a few seconds."],
     ["4", "Play something in your normal player. The curve in the window is what is being applied. Move the sliders and the sound changes immediately."],
@@ -214,12 +214,14 @@ s.append(P("For each of the 29 ISO 226 frequencies the program computes the soun
 s.append(CondPageBreak(55 * mm))
 s.append(P("5. Removing it", h1))
 s.append(bullets([
-    "Start the program, press <b>Uninstall</b> and confirm. Sound drops briefly while Windows Audio restarts.",
+    "Installed with the installer: Settings > Apps > Installed apps > ISO 226 Loudness Compensation > Uninstall. That takes the filter off every device first (exactly as the Uninstall button does) and then removes the program and its shortcuts.",
+    "Or start the program, press <b>Uninstall</b> and confirm. Sound drops briefly while Windows Audio restarts.",
     "This restores each device's original effect settings from the backup made at attach time, restores the Windows protected-audio setting to its previous value, and unregisters the driver.",
     "If a file cannot be deleted because Windows still has it loaded, it is cleared at the next restart. Deleting the exe afterwards leaves nothing else behind except the small settings key described in section 8."]))
 
-s.append(P("Updating: when you receive a new version of the exe, run it, tick the attached device(s) and press Attach again. "
-           "That replaces the driver in place; your settings are kept.", body))
+s.append(P("Updating: run the new installer. If the filter is attached, its driver is replaced straight away (Windows Audio "
+           "restarts briefly); your settings are kept. With the portable exe, run it, tick the attached device(s) and press "
+           "Attach again.", body))
 
 # ---------------------------------------------------------------- troubleshooting
 s.append(CondPageBreak(55 * mm))
