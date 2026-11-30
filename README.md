@@ -1,4 +1,4 @@
-# ISO 226 Loudness EQ
+# <img src="installer/icon-256.png" width="48" align="top"> ISO 226 Loudness EQ
 
 System-wide ISO 226:2003 (Fletcher-Munson) loudness compensation for Windows 11, with a listening-level slider (10-120 dB SPL).
 A single exe (`ISO226Loudness.exe`) embeds a Windows Audio Processing Object (APO) DLL, installs it, and attaches it to the playback devices you tick.

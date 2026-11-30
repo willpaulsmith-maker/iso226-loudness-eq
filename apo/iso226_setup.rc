@@ -1,3 +1,4 @@
 #include <winuser.h>
 1 RT_MANIFEST "iso226_setup.manifest"
+1 ICON "iso226.ico"   // the program icon (installer/make_icon.py)
 101 RCDATA "iso226_apo.dll"

@@ -30,6 +30,8 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" ""
 
+!define MUI_ICON "../apo/iso226.ico"
+!define MUI_UNICON "../apo/iso226.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "This installs the ISO 226 loudness compensation program and adds it to the Start menu.$\r$\n$\r$\nAfter installing, open it, tick your playback devices and press Attach to add the filter to them.$\r$\n$\r$\nIf the filter is already attached from an earlier version, it is updated, and Windows Audio restarts briefly (sound drops for a few seconds)."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
