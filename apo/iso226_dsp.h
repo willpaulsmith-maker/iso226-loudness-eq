@@ -33,7 +33,7 @@ struct Params {
     int limit = 15;      // max boost/cut, dB
     int enabled = 1;
     int extrapolate = 1; // evaluate formula outside 20..90 phon
-    int keepLevel = 0;   // 1 = no headroom preamp (overall level unchanged); peaks are soft-limited
+    int keepLevel = 0;   // 1 = no headroom preamp (overall level unchanged); peaks go through the Limiter
 };
 
 struct Biquad {
@@ -43,7 +43,7 @@ struct Biquad {
 struct Coeffs {
     double pre = 1.0;  // linear preamp (headroom for boosts)
     int n = 0;         // number of active biquads
-    int softclip = 0;  // soft-limit peaks near full scale (used with keepLevel)
+    int softclip = 0;  // keepLevel is on (no preamp); the APO's Limiter catches the peaks
     Biquad bq[NB];
 };
 
@@ -209,5 +209,50 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     if (any)
         for (int k = 0; k < m; ++k) out.bq[out.n++] = tmp[k];
 }
+
+// The peak limiter after the filters (v14). Until v13 it was a per-sample tanh soft clip above
+// 0.95, which is a clipper: with Keep overall level on and a big bass boost on loud music it was
+// driven 10 dB and more into saturation and distorted (a 40 Hz tone: 3rd harmonic at -10 dB).
+// This is a gain limiter linked across channels with no added latency: the gain is T / envelope,
+// the envelope jumps to the largest |sample| of a frame, holds HOLD_S (longer than half a 20 Hz
+// cycle, so the gain doesn't ripple with the waveform) and then falls with RELEASE_S. Only the
+// first rise of a new peak is shaped; after that it's a smooth level change (3rd harmonic -57 dB).
+// Nothing leaves above T. Same as Surround Bridge / Surround Player's pc_loudness.c.
+struct Limiter {
+    static constexpr double T = 0.891;          // -1 dBFS
+    static constexpr double HOLD_S = 0.030;
+    static constexpr double RELEASE_S = 0.250;
+    double env = 0, rel = 0;
+    int hold = 0, holdN = 0;
+
+    void init(double fs) {
+        rel = std::exp(-1.0 / (RELEASE_S * fs));
+        holdN = (int)(HOLD_S * fs);
+        reset();
+    }
+    void reset() { env = 0; hold = 0; }
+    bool active() const { return env > 0; }   // still reducing gain
+
+    // One frame of ch samples, in place.
+    void frame(double* f, unsigned ch) {
+        double pk = 0;
+        for (unsigned c = 0; c < ch; ++c) pk = std::max(pk, std::fabs(f[c]));
+        if (pk > T && pk >= env) {
+            env = pk;
+            hold = holdN;
+        } else if (env > 0) {
+            if (hold > 0) --hold;
+            else {
+                env *= rel;
+                if (env <= T) env = 0;   // back to unity gain
+            }
+            if (pk > T && pk > env) { env = pk; hold = holdN; }
+        }
+        if (env > 0) {
+            const double g = T / env;
+            for (unsigned c = 0; c < ch; ++c) f[c] *= g;
+        }
+    }
+};
 
 }  // namespace iso226

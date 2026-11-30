@@ -218,6 +218,8 @@ public:
 
         m_ch = fmt.dwSamplesPerFrame;
         m_state.assign((size_t)m_ch * iso226::NB * 2, 0.0);
+        m_frame.assign(m_ch ? m_ch : 1, 0.0);
+        m_lim.init(fmt.fFramesPerSecond);
         m_fs.store(fmt.fFramesPerSecond);
         m_localVer = 0;  // force pull of fresh coefficients
         m_local = iso226::Coeffs();
@@ -244,6 +246,7 @@ public:
 
         if (ci->u32BufferFlags == BUFFER_SILENT) {
             std::fill(m_state.begin(), m_state.end(), 0.0);  // let filter tails die
+            m_lim.reset();
             return;
         }
         if (ci->u32BufferFlags != BUFFER_VALID || m_ch == 0) return;
@@ -316,8 +319,9 @@ private:
     void Filter(float* buf, UINT32 frames) {
         const int n = m_local.n;
         const double pre = m_local.pre;
-        if (n == 0 && pre == 1.0) return;  // bypass
+        if (n == 0 && pre == 1.0 && !m_lim.active()) return;  // bypass
         const UINT32 ch = m_ch;
+        double* f = m_frame.data();
         for (UINT32 i = 0; i < frames; ++i) {
             for (UINT32 c = 0; c < ch; ++c) {
                 double x = (double)buf[i * ch + c] * pre;
@@ -329,17 +333,17 @@ private:
                     z[2 * k + 1] = q.b2 * x - q.a2 * y;
                     x = y;
                 }
-                if (x > 4.0) x = 4.0;  // sanity clamp; never emit runaway values
-                if (x < -4.0) x = -4.0;
-                if (m_local.softclip) {  // gentle limiter above -0.4 dBFS instead of hard clipping
-                    const double ax = x < 0 ? -x : x;
-                    if (ax > 0.95) {
-                        const double y = 0.95 + 0.05 * std::tanh((ax - 0.95) / 0.05);
-                        x = x < 0 ? -y : y;
-                    }
-                }
-                buf[i * ch + c] = (float)x;
+                // runaway/NaN guard only. It used to clamp at +-4, which clipped boosted bass before the
+                // limiter saw it (0.9 at 40 Hz +15 dB is 5.0); boosts go up to 40 dB (x100)
+                if (!(x == x)) x = 0.0;
+                if (x > 1000.0) x = 1000.0;
+                if (x < -1000.0) x = -1000.0;
+                f[c] = x;
             }
+            // peaks the boost pushes past -1 dBFS (keep level on; with the preamp cut only the odd
+            // transient): a smooth gain change on all channels together, not clipping
+            m_lim.frame(f, ch);
+            for (UINT32 c = 0; c < ch; ++c) buf[i * ch + c] = (float)f[c];
         }
     }
 
@@ -409,6 +413,8 @@ private:
     iso226::Coeffs m_local;         // RT thread only
     unsigned m_localVer = 0;        // RT thread only
     std::vector<double> m_state;    // RT thread only: 2 doubles per biquad per channel
+    std::vector<double> m_frame;    // RT thread only: one frame between the filters and the limiter
+    iso226::Limiter m_lim;          // RT thread only
 };
 
 // ---------------------------------------------------------------------------

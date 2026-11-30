@@ -715,7 +715,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_chk[0] = CreateWindowExW(0, L"BUTTON", L"Enabled", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 362, 80, 20, h, (HMENU)ID_ENABLED, nullptr, nullptr);
         g_chk[1] = CreateWindowExW(0, L"BUTTON", L"Extrapolate beyond ISO 226 range (20-90 phon)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 100, 362, 330, 20, h, (HMENU)ID_EXTRAP, nullptr, nullptr);
         g_chk[2] = CreateWindowExW(0, L"BUTTON", L"Legacy slot (try if no effect)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 440, 362, 250, 20, h, (HMENU)ID_LEGACY, nullptr, nullptr);
-        g_chk[3] = CreateWindowExW(0, L"BUTTON", L"Keep overall level (no headroom cut; peaks are soft-limited)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 384, 500, 20, h, (HMENU)ID_KEEP, nullptr, nullptr);
+        g_chk[3] = CreateWindowExW(0, L"BUTTON", L"Keep overall level (no headroom cut; peaks are limited)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 384, 500, 20, h, (HMENU)ID_KEEP, nullptr, nullptr);
         SendMessageW(g_chk[3], BM_SETCHECK, GetDw(SETTINGS, L"KeepLevel", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(g_chk[0], BM_SETCHECK, GetDw(SETTINGS, L"Enabled", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(g_chk[1], BM_SETCHECK, GetDw(SETTINGS, L"Extrapolate", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
