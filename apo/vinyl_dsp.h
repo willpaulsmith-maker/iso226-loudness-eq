@@ -53,18 +53,7 @@ inline Biquad highpass(double f, double fs, double Q) {
     q.a1 = -2 * c / a0; q.a2 = (1 - al) / a0;
     return q;
 }
-inline Biquad highshelf(double f, double fs, double dB) {   // RBJ, slope S = 1
-    const double A = std::pow(10.0, dB / 40.0), w = 2 * PI * f / fs, c = std::cos(w);
-    const double al = std::sin(w) / std::sqrt(2.0), sA = 2 * std::sqrt(A) * al;
-    const double a0 = (A + 1) - (A - 1) * c + sA;
-    Biquad q;
-    q.b0 = A * ((A + 1) + (A - 1) * c + sA) / a0;
-    q.b1 = -2 * A * ((A - 1) + (A + 1) * c) / a0;
-    q.b2 = A * ((A + 1) + (A - 1) * c - sA) / a0;
-    q.a1 = 2 * ((A - 1) - (A + 1) * c) / a0;
-    q.a2 = ((A + 1) - (A - 1) * c - sA) / a0;
-    return q;
-}
+using iso226::highshelf;
 
 inline void clampParams(Params& p) {
     p.amount = std::min(std::max(p.amount, 0), 100);

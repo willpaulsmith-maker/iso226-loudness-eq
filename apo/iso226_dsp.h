@@ -34,17 +34,22 @@ struct Params {
     int enabled = 1;
     int extrapolate = 1; // evaluate formula outside 20..90 phon
     int keepLevel = 0;   // 1 = no headroom preamp (overall level unchanged); peaks go through the Limiter
+    int holdTreble = 0;  // 1 = hold the 12.5 kHz gain up to 20 kHz (v17; ISO 226 has no data above 12.5 kHz)
 };
 
 struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
+// One band per table frequency, plus (holdTreble) one high shelf that carries the 12.5 kHz gain on up.
+constexpr int MAXB = NB + 1;
+constexpr double SHELF_HZ = 13500.0;
+
 struct Coeffs {
     double pre = 1.0;  // linear preamp (headroom for boosts)
     int n = 0;         // number of active biquads
     int softclip = 0;  // keepLevel is on (no preamp); the APO's Limiter catches the peaks
-    Biquad bq[NB];
+    Biquad bq[MAXB];
 };
 
 inline double splAtPhon(int i, double phon) {
@@ -66,6 +71,19 @@ inline Biquad peaking(double f, double fs, double dB, double Q) {
     q.b2 = (1.0 - alpha * A) / a0;
     q.a1 = (-2.0 * c) / a0;
     q.a2 = (1.0 - alpha / A) / a0;
+    return q;
+}
+
+inline Biquad highshelf(double f, double fs, double dB) {   // RBJ, slope S = 1
+    const double A = std::pow(10.0, dB / 40.0), w = 2 * PI * f / fs, c = std::cos(w);
+    const double al = std::sin(w) / std::sqrt(2.0), sA = 2 * std::sqrt(A) * al;
+    const double a0 = (A + 1) - (A - 1) * c + sA;
+    Biquad q;
+    q.b0 = A * ((A + 1) + (A - 1) * c + sA) / a0;
+    q.b1 = -2 * A * ((A - 1) + (A + 1) * c) / a0;
+    q.b2 = A * ((A + 1) + (A - 1) * c - sA) / a0;
+    q.a1 = 2 * ((A - 1) - (A + 1) * c) / a0;
+    q.a2 = ((A + 1) - (A - 1) * c - sA) / a0;
     return q;
 }
 
@@ -99,6 +117,7 @@ inline void targetGains(const Params& p, double* t) {
 // Same maths as pc_loudness.c in Surround Bridge / Surround Player.
 constexpr double BAND_Q = 2.15;
 constexpr int NG = 4 * (NB - 1) + 1;
+constexpr int NGX = NG + 12;   // holdTreble: the grid goes on in 1/12-octave steps from 12.5 to 20 kHz
 
 inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = nullptr) {
     out = Coeffs();
@@ -111,9 +130,17 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     int idx[NB], m = 0;
     for (int i = 0; i < NB; ++i)
         if (FREQ[i] < 0.45 * fs) idx[m++] = i;
+    // holdTreble: a high shelf as one more band, fitted together with the rest (only if the 12.5 kHz band
+    // exists and the shelf is well below Nyquist)
+    const bool shelf = p.holdTreble && m == NB && SHELF_HZ < 0.4 * fs;
+    const int mt = m;   // table bands
+    auto band = [&](int j, double dB) {
+        return j < mt ? peaking(FREQ[idx[j]], fs, dB, BAND_Q) : highshelf(SHELF_HZ, fs, dB);
+    };
+    const int mb = m + (shelf ? 1 : 0);
 
     // the grid and the target on it
-    double wg[NG], tg[NG];
+    double wg[NGX], tg[NGX];
     int ng = 0;
     for (int k = 0; k < NG; ++k) {
         const double pos = k / 4.0, f = FREQ[0] * std::pow(FREQ[NB - 1] / FREQ[0], pos / (NB - 1));
@@ -124,12 +151,21 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
         tg[ng] = t[i] + x * (t[i + 1] - t[i]);
         ++ng;
     }
+    if (shelf)
+        for (int k = 1; k <= NGX - NG; ++k) {
+            const double f = FREQ[NB - 1] * std::pow(2.0, k / 12.0);
+            if (f > 20000.0 || f >= 0.45 * fs) break;
+            wg[ng] = 2.0 * PI * f / fs;
+            tg[ng] = t[NB - 1];
+            ++ng;
+        }
 
     // P = (B'B + lambda I)^-1 B' with B the unit-gain responses
-    static thread_local double B[NG][NB], P[NB][NG];
-    double M[NB][2 * NB];
+    static thread_local double B[NGX][MAXB], P[MAXB][NGX];
+    double M[MAXB][2 * MAXB];
+    m = mb;   // from here on m counts the shelf too
     for (int j = 0; j < m; ++j) {
-        const Biquad q = peaking(FREQ[idx[j]], fs, 6.0, BAND_Q);
+        const Biquad q = band(j, 6.0);
         for (int k = 0; k < ng; ++k) B[k][j] = magDb(q, wg[k]) / 6.0;
     }
     for (int a = 0; a < m; ++a)
@@ -165,10 +201,10 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
         }
 
     const double lim = p.limit * 2.0 + 6.0;
-    double g[NB] = {0}, res[NG];
-    Biquad tmp[NB];
+    double g[MAXB] = {0}, res[NGX];
+    Biquad tmp[MAXB];
     for (int it = 0; it <= 4; ++it) {
-        for (int k = 0; k < m; ++k) tmp[k] = peaking(FREQ[idx[k]], fs, g[k], BAND_Q);
+        for (int k = 0; k < m; ++k) tmp[k] = band(k, g[k]);
         double worst = 0;
         for (int k = 0; k < ng; ++k) {
             double R = 0;
@@ -208,6 +244,14 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     for (int k = 0; k < m; ++k) any = any || std::fabs(g[k]) >= 0.02;
     if (any)
         for (int k = 0; k < m; ++k) out.bq[out.n++] = tmp[k];
+}
+
+// Response (dB) of the designed cascade at f, without the headroom preamp: what the graph draws.
+inline double responseDb(const Coeffs& c, double fs, double f) {
+    const double w = 2.0 * PI * f / fs;
+    double r = 0;
+    for (int k = 0; k < c.n; ++k) r += magDb(c.bq[k], w);
+    return r;
 }
 
 // The peak limiter after the filters (v14). Until v13 it was a per-sample tanh soft clip above

@@ -3,7 +3,7 @@
 //
 //   CLSID {48A686E6-241A-428D-B4B5-677587FBA0A1}
 //   Settings: HKLM\SOFTWARE\ISO226APO (DWORDs, live-reloaded)
-//     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate, KeepLevel
+//     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate, KeepLevel, HoldTreble (v17)
 //     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters)
 //
 #define WIN32_LEAN_AND_MEAN
@@ -219,7 +219,7 @@ public:
         if (!IsFloat32(fmt)) return APOERR_FORMAT_NOT_SUPPORTED;
 
         m_ch = fmt.dwSamplesPerFrame;
-        m_state.assign((size_t)m_ch * iso226::NB * 2, 0.0);
+        m_state.assign((size_t)m_ch * iso226::MAXB * 2, 0.0);
         m_frame.assign(m_ch ? m_ch : 1, 0.0);
         m_lim.init(fmt.fFramesPerSecond);
         m_vin.init(m_ch, fmt.dwChannelMask);
@@ -340,7 +340,7 @@ private:
             if (vin) m_vin.frame(m_localV, f);   // vinyl stage first, then the loudness filters
             for (UINT32 c = 0; c < ch; ++c) {
                 double x = f[c] * pre;
-                double* z = &m_state[(size_t)c * iso226::NB * 2];
+                double* z = &m_state[(size_t)c * iso226::MAXB * 2];
                 for (int k = 0; k < n; ++k) {
                     const iso226::Biquad& q = m_local.bq[k];
                     const double y = q.b0 * x + z[2 * k];
@@ -398,6 +398,7 @@ private:
         p.enabled = (int)ReadDword(key, L"Enabled", 1);
         p.extrapolate = (int)ReadDword(key, L"Extrapolate", 1);
         p.keepLevel = (int)ReadDword(key, L"KeepLevel", 1);
+        p.holdTreble = (int)ReadDword(key, L"HoldTreble", 0) ? 1 : 0;
         p.listen = std::min(std::max(p.listen, 0), 140);
         p.ref = std::min(std::max(p.ref, 0), 140);
         p.strength = std::min(std::max(p.strength, 0), 100);
