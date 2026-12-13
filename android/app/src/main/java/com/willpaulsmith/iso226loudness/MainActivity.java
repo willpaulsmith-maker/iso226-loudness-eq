@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -47,13 +48,50 @@ public class MainActivity extends Activity {
         prefs = Prefs.get(this);
         dp = getResources().getDisplayMetrics().density;
 
+        // two tabs: Settings (everything below) and About (name and version)
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        Button tSettings = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        Button tAbout = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        tSettings.setText("Settings");
+        tAbout.setText("About");
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tabs.addView(tSettings, half);
+        tabs.addView(tAbout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(tabs);
+
         ScrollView scroll = new ScrollView(this);
         col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (16 * dp);
         col.setPadding(pad, pad, pad, pad);
         scroll.addView(col);
-        setContentView(scroll);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView about = new TextView(this);
+        String version = "?";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        about.setText("ISO 226 Loudness\n\nVersion " + version);
+        about.setTextSize(18);
+        about.setPadding(pad * 2, pad * 2, pad * 2, pad * 2);
+        about.setVisibility(View.GONE);
+        root.addView(about, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+
+        View.OnClickListener pick = v -> {
+            boolean showAbout = v == tAbout;
+            scroll.setVisibility(showAbout ? View.GONE : View.VISIBLE);
+            about.setVisibility(showAbout ? View.VISIBLE : View.GONE);
+            tSettings.setAlpha(showAbout ? 0.55f : 1f);
+            tAbout.setAlpha(showAbout ? 1f : 0.55f);
+        };
+        tSettings.setOnClickListener(pick);
+        tAbout.setOnClickListener(pick);
+        tAbout.setAlpha(0.55f);
 
         TextView title = new TextView(this);
         title.setText("ISO 226 Loudness");
