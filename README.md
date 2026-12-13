@@ -3,10 +3,10 @@
 System-wide ISO 226:2003 (Fletcher-Munson) loudness compensation for Windows 11, with a listening-level slider (10-120 dB SPL).
 A single exe (`ISO226Loudness.exe`) embeds a Windows Audio Processing Object (APO) DLL, installs it, and attaches it to the playback devices you tick.
 
-**Download: [bin/ISO226Loudness-Setup-v14.exe](bin/ISO226Loudness-Setup-v14.exe)** (installer: Program Files, Start menu,
-uninstall from Settings ▸ Apps, which also detaches the filter), or the portable [bin/ISO226Loudness_v14.exe](bin/ISO226Loudness_v14.exe).
-Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_Loudness_User_Manual.pdf)**. v14 (2026-11-30): with *Keep overall level* on, peaks that the boost pushes past full scale are now turned down by a limiter (-1 dBFS, all channels together) instead of being clipped, which distorted loud music with a big bass boost. v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
-(within 0.3 dB; v12 dipped up to 2.8 dB in the bass between bands). Press Attach again from v14 to update the driver.
+**Download: [bin/ISO226Loudness-Setup-v15.exe](bin/ISO226Loudness-Setup-v15.exe)** (installer: Program Files, Start menu,
+uninstall from Settings ▸ Apps, which also detaches the filter), or the portable [bin/ISO226Loudness_v15.exe](bin/ISO226Loudness_v15.exe).
+Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_Loudness_User_Manual.pdf)**. v15 (2026-12-13): the program no longer asks for administrator rights every time it opens; Windows asks only for Attach and Uninstall (the buttons with the shield), and moving the sliders never asks. v14 (2026-11-30): with *Keep overall level* on, peaks that the boost pushes past full scale are now turned down by a limiter (-1 dBFS, all channels together) instead of being clipped, which distorted loud music with a big bass boost. v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
+(within 0.3 dB; v12 dipped up to 2.8 dB in the bass between bands). Installing v15 over an earlier version updates an attached driver by itself.
 
 ## Layout
 - `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)

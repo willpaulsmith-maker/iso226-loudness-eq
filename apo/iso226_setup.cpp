@@ -74,6 +74,111 @@ static bool SetDwAll(const int* vals) {
     RegCloseKey(k);
     return true;
 }
+
+// ------------------------------------------------------------------ running without administrator rights
+// The program runs as the user (asInvoker since v15: it used to require administrator, so Windows
+// asked every time it was opened). Moving a slider only writes the settings key, which every user may
+// write (granted below by anything that runs elevated: the installer, Attach, Uninstall). Attaching,
+// detaching and the driver itself need administrator rights: for those the program starts a copy of
+// itself elevated (one UAC prompt), with the work as command-line arguments, and waits for it.
+static bool IsElevated() {
+    HANDLE t = nullptr;
+    TOKEN_ELEVATION e = {};
+    DWORD n = 0;
+    bool r = false;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) {
+        if (GetTokenInformation(t, TokenElevation, &e, sizeof(e), &n)) r = e.TokenIsElevated != 0;
+        CloseHandle(t);
+    }
+    return r;
+}
+
+// Lets every user set (only) the slider values: an ACE for BUILTIN\Users on HKLM\SOFTWARE\ISO226APO
+// itself, not inherited, so the Backup key below it (what Uninstall writes back into Windows' device
+// settings) stays administrators-only. The driver clamps every value it reads. Needs elevation.
+static bool GrantSettingsAccess() {
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, READ_CONTROL | WRITE_DAC | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return false;
+    bool ok = false;
+    PACL old = nullptr, nacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(k, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd) == ERROR_SUCCESS) {
+        BYTE sidb[SECURITY_MAX_SID_SIZE];
+        DWORD sl = sizeof(sidb);
+        if (CreateWellKnownSid(WinBuiltinUsersSid, nullptr, sidb, &sl)) {
+            EXPLICIT_ACCESSW ea = {};
+            ea.grfAccessPermissions = KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_NOTIFY | READ_CONTROL;
+            ea.grfAccessMode = GRANT_ACCESS;
+            ea.grfInheritance = NO_INHERITANCE;
+            ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            ea.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+            ea.Trustee.ptstrName = (LPWSTR)sidb;
+            if (SetEntriesInAclW(1, &ea, old, &nacl) == ERROR_SUCCESS)
+                ok = SetSecurityInfo(k, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, nacl, nullptr) == ERROR_SUCCESS;
+        }
+    }
+    if (nacl) LocalFree(nacl);
+    if (sd) LocalFree(sd);
+    RegCloseKey(k);
+    return ok;
+}
+
+// Runs this exe elevated with `args` and waits; -1 if the user said no at the UAC prompt (or it failed).
+static int RunElevated(HWND owner, const std::wstring& args) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    SHELLEXECUTEINFOW si = {sizeof(si)};
+    si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    si.hwnd = owner;
+    si.lpVerb = L"runas";
+    si.lpFile = exe;
+    si.lpParameters = args.c_str();
+    si.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&si) || !si.hProcess) return -1;
+    // keep the window painting while the elevated copy works (it restarts Windows Audio: seconds)
+    bool quit = false;
+    int quitCode = 0;
+    for (;;) {
+        DWORD r = MsgWaitForMultipleObjects(1, &si.hProcess, FALSE, INFINITE, QS_ALLINPUT);
+        if (r == WAIT_OBJECT_0) break;
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) { quit = true; quitCode = (int)m.wParam; continue; }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    if (quit) PostQuitMessage(quitCode);
+    DWORD code = (DWORD)-1;
+    GetExitCodeProcess(si.hProcess, &code);
+    CloseHandle(si.hProcess);
+    return (int)code;
+}
+
+// A temp file the elevated copy writes its report to (it runs as the same user, so it can).
+static std::wstring ReportPath() {
+    wchar_t t[MAX_PATH];
+    GetTempPathW(MAX_PATH, t);
+    return std::wstring(t) + L"iso226_report.txt";
+}
+static void WriteText(const std::wstring& path, const std::wstring& text) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD w;
+    WriteFile(f, text.data(), (DWORD)(text.size() * sizeof(wchar_t)), &w, nullptr);
+    CloseHandle(f);
+}
+static std::wstring ReadText(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return L"";
+    DWORD sz = GetFileSize(f, nullptr), r = 0;
+    std::wstring s(sz / sizeof(wchar_t), L'\0');
+    if (sz) ReadFile(f, &s[0], sz, &r, nullptr);
+    CloseHandle(f);
+    DeleteFileW(path.c_str());
+    return s;
+}
 static bool KeyExists(const std::wstring& sub) {
     HKEY k;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_READ | W64, &k) != ERROR_SUCCESS) return false;
@@ -512,7 +617,8 @@ static iso226::Params CurrentParams() {
 
 static void SetStatus(const std::wstring& s) { SetWindowTextW(g_status, s.c_str()); }
 
-static void PushSettings() {
+// Shows the slider values and redraws the graph; with save, also writes them for the driver.
+static void PushSettings(bool save = true) {
     iso226::Params p = CurrentParams();
     for (int i = 0; i < 4; ++i) {
         wchar_t t[96];
@@ -520,7 +626,21 @@ static void PushSettings() {
         SetWindowTextW(g_lbl[i], t);
     }
     int vals[7] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel};
-    if (!SetDwAll(vals)) SetStatus(L"Could not write settings (run as administrator).");
+    if (save && !SetDwAll(vals)) {
+        // settings key not yet open to users (portable exe, or a version before the installer did it):
+        // one UAC prompt, once, then never again
+        static bool asked = false;
+        if (!IsElevated() && !asked) {
+            asked = true;
+            SetStatus(L"Windows will ask once to let ISO 226 save its settings...");
+            if (RunElevated(g_main, L"--grant-settings") == 0 && SetDwAll(vals)) SetStatus(L"Settings saved.");
+            else SetStatus(L"Settings could not be saved. Allow the prompt (press Attach, or reinstall) to fix this.");
+        } else if (!IsElevated()) {
+            SetStatus(L"Settings could not be saved. Allow the prompt (press Attach, or reinstall) to fix this.");
+        } else {
+            SetStatus(L"Could not write settings.");
+        }
+    }
     InvalidateRect(g_main, &GRAPH, FALSE);
 }
 
@@ -599,6 +719,22 @@ static void DrawGraph(HDC dc) {
     DeleteObject(bmp); DeleteObject(grid); DeleteObject(zero); DeleteObject(curve); DeleteDC(m);
 }
 
+// Install the driver, attach it to `sel`, restart Windows Audio (needs elevation). Returns the number
+// attached; `report` gets one line per failure ("INSTALL FAILED:why" if the driver didn't install).
+static int AttachWork(const std::vector<Endpoint>& sel, bool legacy, std::wstring& report) {
+    std::wstring err;
+    if (!InstallDll(err)) { report = L"INSTALL FAILED:" + err; return 0; }
+    GrantSettingsAccess();
+    int ok = 0;
+    for (auto& e : sel) {
+        std::wstring ee;
+        if (AttachEndpoint(e, legacy, ee)) ++ok; else report += e.name + L": " + ee + L"\n";
+    }
+    if (ok) DisableProtectedAudioDG();
+    RestartAudio();
+    return ok;
+}
+
 static void DoAttach() {
     std::vector<Endpoint> sel;
     for (size_t i = 0; i < g_eps.size(); ++i)
@@ -613,21 +749,43 @@ static void DoAttach() {
                     L"ISO 226", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     SetStatus(L"Installing...");
     UpdateWindow(g_main);
-    std::wstring err, report;
-    if (!InstallDll(err)) { SetStatus(L"Failed."); MessageBoxW(g_main, err.c_str(), L"Install failed", MB_ICONERROR); return; }
-    int ok = 0;
-    for (auto& e : sel) {
-        std::wstring ee;
-        if (AttachEndpoint(e, legacy, ee)) ++ok; else report += e.name + L": " + ee + L"\n";
+    std::wstring report;
+    int ok;
+    if (IsElevated()) {
+        ok = AttachWork(sel, legacy, report);
+    } else {
+        std::wstring args = L"--attach";
+        if (legacy) args += L" --legacy";
+        const std::wstring rp = ReportPath();
+        args += L" --report \"" + rp + L"\"";
+        for (auto& e : sel) args += L" \"" + e.id + L"\"";
+        ok = RunElevated(g_main, args);
+        report = ReadText(rp);
+        if (ok < 0) { SetStatus(L"Not attached: administrator permission is needed."); RefreshList(); return; }
     }
-    PushSettings();
-    if (ok) DisableProtectedAudioDG();
-    RestartAudio();
     RefreshList();
+    PushSettings();   // the elevated work opened the settings to users: save what the sliders show
+    if (ok == 0 && report.rfind(L"INSTALL FAILED:", 0) == 0) {
+        SetStatus(L"Failed.");
+        MessageBoxW(g_main, report.substr(15).c_str(), L"Install failed", MB_ICONERROR);
+        return;
+    }
     std::wstring msg = std::to_wstring(ok) + L" of " + std::to_wstring(sel.size()) + L" device(s) attached.\n" + report +
                        L"\nPlay something and move the sliders. If a device is silent or unchanged, use Uninstall"
                        L" (or retry with 'Legacy slot' ticked).";
     MessageBoxW(g_main, msg.c_str(), L"ISO 226", ok ? MB_ICONINFORMATION : MB_ICONWARNING);
+}
+
+// Detach from every device, restore their settings, unregister and delete the driver (needs elevation).
+// Returns the number of devices restored.
+static int UninstallWork() {
+    RestoreProtectedAudioDG();
+    const int n = RestoreAll();
+    const std::wstring dll = InstallDir() + L"\\iso226_apo.dll";
+    CallExport(dll, "DllUnregisterServer");
+    RestartAudio();
+    if (!DeleteFileW(dll.c_str())) MoveFileExW(dll.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    return n;
 }
 
 static void DoUninstall() {
@@ -635,12 +793,12 @@ static void DoUninstall() {
                     L"unregister the driver?", L"Uninstall", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     SetStatus(L"Uninstalling...");
     UpdateWindow(g_main);
-    RestoreProtectedAudioDG();
-    const int n = RestoreAll();
-    const std::wstring dll = InstallDir() + L"\\iso226_apo.dll";
-    CallExport(dll, "DllUnregisterServer");
-    RestartAudio();
-    if (!DeleteFileW(dll.c_str())) MoveFileExW(dll.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    int n;
+    if (IsElevated()) n = UninstallWork();
+    else {
+        n = RunElevated(g_main, L"--detach-all");
+        if (n < 0) { SetStatus(L"Not uninstalled: administrator permission is needed."); return; }
+    }
     RefreshList();
     std::wstring msg = L"Restored " + std::to_wstring(n) + L" device(s) and unregistered the driver.";
     MessageBoxW(g_main, msg.c_str(), L"Uninstall", MB_ICONINFORMATION);
@@ -736,13 +894,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             HWND hb = CreateWindowExW(0, L"BUTTON", b.t, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, b.x, 498, b.w, 26, h, (HMENU)(INT_PTR)b.id, nullptr, nullptr);
             SendMessageW(hb, WM_SETFONT, (WPARAM)font, TRUE);
             g_btn[&b - B] = hb;
+            // the UAC shield on the buttons that ask for administrator rights
+            if (!IsElevated() && (b.id == ID_ATTACH || b.id == ID_UNINSTALL)) SendMessageW(hb, BCM_SETSHIELD, 0, TRUE);
         }
         g_status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 10, 532, 680, 20, h, (HMENU)ID_STATUS, nullptr, nullptr);
         SendMessageW(g_status, WM_SETFONT, (WPARAM)font, TRUE);
         g_ready = true;
         Layout(h);
         RefreshList();
-        PushSettings();
+        PushSettings(false);   // just shows what's saved: opening the window never asks for anything
         return 0;
     }
     case WM_SIZE:
@@ -808,6 +968,7 @@ static int SilentUninstall() {
 }
 
 static int SilentUpdateDriver() {
+    GrantSettingsAccess();   // the installer runs this: from then on the sliders need no prompt
     const std::wstring dll = InstallDir() + L"\\iso226_apo.dll";
     if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) return 0;   // not installed
     std::wstring err;
@@ -826,6 +987,22 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         for (int i = 1; argv && i < argc && rc < 0; ++i) {
             if (lstrcmpiW(argv[i], L"--uninstall") == 0) rc = SilentUninstall();
             else if (lstrcmpiW(argv[i], L"--update-driver") == 0) rc = SilentUpdateDriver();
+            else if (lstrcmpiW(argv[i], L"--grant-settings") == 0) rc = GrantSettingsAccess() ? 0 : 1;
+            else if (lstrcmpiW(argv[i], L"--detach-all") == 0) rc = UninstallWork();   // the Uninstall button, elevated
+            else if (lstrcmpiW(argv[i], L"--attach") == 0) {   // the Attach button, elevated: [--legacy] [--report F] ids...
+                bool legacy = false;
+                std::wstring rp;
+                std::vector<Endpoint> sel;
+                const std::vector<Endpoint> all = ListEndpoints();
+                for (int j = i + 1; j < argc; ++j) {
+                    if (lstrcmpiW(argv[j], L"--legacy") == 0) legacy = true;
+                    else if (lstrcmpiW(argv[j], L"--report") == 0 && j + 1 < argc) rp = argv[++j];
+                    else for (auto& e : all) if (e.id == argv[j]) sel.push_back(e);
+                }
+                std::wstring report;
+                rc = AttachWork(sel, legacy, report);
+                if (!rp.empty()) WriteText(rp, report);
+            }
         }
         if (argv) LocalFree(argv);
         if (rc >= 0) return rc;

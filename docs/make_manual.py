@@ -109,7 +109,7 @@ s.append(PageBreak())
 s.append(P("2. Requirements and first-time setup", h1))
 s.append(P("Requirements", h2))
 s.append(bullets([
-    "Windows 11 (64-bit). Administrator rights are needed - the program asks for them every time it starts.",
+    "Windows 11 (64-bit), and an administrator account (or its password) for attaching and removing the filter. From version 15 the program opens without asking; Windows asks for permission only when you press Attach or Uninstall (those buttons carry the shield symbol). Moving the sliders never asks.",
     "Shared-mode playback. Players using WASAPI Exclusive, ASIO or kernel streaming bypass the Windows audio engine "
     "and are therefore not affected by this (or any) system-wide effect. Stereo and multichannel (5.1/7.1) shared-mode streams are both processed.",
     "The device's <b>Disable all sound effects</b> option (Sound control panel > device > Enhancements) must be <b>off</b>. "
@@ -120,7 +120,7 @@ s.append(table([
     ["Step", "What to do"],
     ["1", "Run the installer and accept the User Account Control prompt; at the end, leave <b>Open ISO 226 Loudness now</b> ticked. (Or run the portable ISO226Loudness_v&lt;N&gt;.exe.) Afterwards it is in the Start menu as <b>ISO 226 Loudness</b>. If SmartScreen warns about an unknown publisher, choose <b>More info</b> then <b>Run anyway</b> (it is not code-signed)."],
     ["2", "In the device list at the bottom of the window, tick <b>one</b> playback device to start with. Nothing is ticked when the program opens."],
-    ["3", "Press <b>Attach to ticked devices</b> and confirm the dialog. The program installs the driver, attaches it to the ticked device(s) and restarts the Windows Audio service. Sound drops for a few seconds."],
+    ["3", "Press <b>Attach to ticked devices</b>, confirm the dialog and allow the User Account Control prompt that follows. The program installs the driver, attaches it to the ticked device(s) and restarts the Windows Audio service. Sound drops for a few seconds."],
     ["4", "Play something in your normal player. The curve in the window is what is being applied. Move the sliders and the sound changes immediately."],
     ["5", "When you are happy, repeat steps 2-3 for any other devices (for example headphones or a DAC)."]],
     [14 * mm, W - 14 * mm]))
@@ -222,6 +222,9 @@ s.append(bullets([
 s.append(P("Updating: run the new installer. If the filter is attached, its driver is replaced straight away (Windows Audio "
            "restarts briefly); your settings are kept. With the portable exe, run it, tick the attached device(s) and press "
            "Attach again.", body))
+s.append(P("Since version 15 the program no longer asks for administrator rights every time it opens: it runs as you, and "
+           "Windows asks only when you press Attach or Uninstall. The installer lets it save the slider settings without "
+           "asking. With the portable exe, Windows asks once, the first time you move a slider, and never again.", body))
 
 # ---------------------------------------------------------------- troubleshooting
 s.append(CondPageBreak(55 * mm))

@@ -10,7 +10,7 @@ Unicode true
 !include "x64.nsh"
 
 !ifndef VERSION
-  !define VERSION "14"
+  !define VERSION "15"
 !endif
 !define APPNAME "ISO 226 Loudness Compensation"
 !define EXE "ISO226Loudness.exe"
@@ -33,8 +33,9 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_ICON "../apo/iso226.ico"
 !define MUI_UNICON "../apo/iso226.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs the ISO 226 loudness compensation program and adds it to the Start menu.$\r$\n$\r$\nAfter installing, open it, tick your playback devices and press Attach to add the filter to them.$\r$\n$\r$\nIf the filter is already attached from an earlier version, it is updated, and Windows Audio restarts briefly (sound drops for a few seconds)."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
+!define MUI_WELCOMEPAGE_TEXT "This installs the ISO 226 loudness compensation program and adds it to the Start menu.$\r$\n$\r$\nAfter installing, open it, tick your playback devices and press Attach to add the filter to them.$\r$\n$\r$\nIf the filter is already attached from an earlier version, it is updated, and Windows Audio restarts briefly (sound drops for a few seconds).$\r$\n$\r$\nThe program then opens without asking for administrator rights; Windows asks only when you press Attach or Uninstall."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION RunAsUser
 !define MUI_FINISHPAGE_RUN_TEXT "Open ISO 226 Loudness now"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\ISO226_Loudness_User_Manual.pdf"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the user manual"
@@ -48,6 +49,12 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; The installer runs as administrator; the program shouldn't (it asks only when it needs to), so it
+; is started through Explorer, which runs it as the signed-in user.
+Function RunAsUser
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
+FunctionEnd
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -85,7 +92,8 @@ Section "ISO 226 Loudness (required)" SecMain
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" 2600
 
-  ; an attached driver from any earlier version (installer or the portable exe) gets this one
+  ; lets the program save its slider settings without asking for administrator rights, and gives an
+  ; attached driver from any earlier version (installer or the portable exe) this version's driver
   DetailPrint "Updating the filter driver if it is attached..."
   ExecWait '"$INSTDIR\${EXE}" --update-driver' $0
   ${If} $0 != 0

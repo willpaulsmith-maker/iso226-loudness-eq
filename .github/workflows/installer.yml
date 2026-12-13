@@ -46,6 +46,31 @@ jobs:
           $v = (Get-ItemProperty $uk -ErrorAction SilentlyContinue).DisplayVersion
           if (-not $v) { $fail += 'no Settings > Apps entry' } else { "Settings > Apps: ISO 226 Loudness Compensation v$v" }
           if (Test-Path "$env:ProgramFiles\ISO226APO\iso226_apo.dll") { $fail += 'the driver was installed without Attach' }
+          # the sliders save without administrator rights: Users may set values on the settings key itself...
+          $acl = Get-Acl 'HKLM:\SOFTWARE\ISO226APO' -ErrorAction SilentlyContinue
+          $u = $acl.Access | Where-Object { $_.IdentityReference -match 'BUILTIN\\Users' -and ($_.RegistryRights -band [Security.AccessControl.RegistryRights]::SetValue) }
+          if (-not $u) { $fail += 'settings key not writable by Users' } else { "settings key: Users may $($u.RegistryRights) (inherit: $($u.InheritanceFlags))" }
+          if ($u -and $u.InheritanceFlags -ne 'None') { $fail += 'the Users entry is inherited by subkeys (Backup must stay admin-only)' }
+          # ...and the program no longer asks to run as administrator
+          $exe = [IO.File]::ReadAllBytes((Join-Path $dir 'ISO226Loudness.exe'))
+          $txt = [Text.Encoding]::ASCII.GetString($exe)
+          if ($txt -notmatch 'level="asInvoker"') { $fail += 'the program still requires administrator' } else { 'manifest: asInvoker' }
+          # a standard (non-admin) user can save a slider value, but can't touch the Backup key
+          New-Item 'HKLM:\SOFTWARE\ISO226APO\Backup' -Force | Out-Null
+          $pw = 'Iso226-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'
+          net user isotest $pw /add | Out-Null
+          $cred = New-Object Management.Automation.PSCredential('isotest', (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $p1 = Start-Process reg.exe -ArgumentList 'add', 'HKLM\SOFTWARE\ISO226APO', '/v', 'ListenDb', '/t', 'REG_DWORD', '/d', '55', '/f', '/reg:64' -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
+          $p1.WaitForExit()
+          $p2 = Start-Process reg.exe -ArgumentList 'add', 'HKLM\SOFTWARE\ISO226APO\Backup', '/v', 'Planted', '/t', 'REG_SZ', '/d', 'x', '/f', '/reg:64' -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
+          $p2.WaitForExit()
+          $lv = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO' -ErrorAction SilentlyContinue).ListenDb
+          $pl = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO\Backup' -ErrorAction SilentlyContinue).Planted
+          "standard user: set ListenDb exit $($p1.ExitCode) -> $lv; write to Backup exit $($p2.ExitCode) -> '$pl'"
+          if ($lv -ne 55) { $fail += 'a standard user could not save a slider value' }
+          if ($pl) { $fail += 'a standard user could write the Backup key' }
+          net user isotest /delete | Out-Null
+          Remove-Item 'HKLM:\SOFTWARE\ISO226APO\Backup' -Force
           Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S', "_?=$dir" -Wait
           if (Test-Path (Join-Path $dir 'ISO226Loudness.exe')) { $fail += 'program left after uninstall' }
           if (Test-Path $sm) { $fail += 'Start menu folder left' }
