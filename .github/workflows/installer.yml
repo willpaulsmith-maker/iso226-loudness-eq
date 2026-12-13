@@ -58,8 +58,8 @@ jobs:
           # a standard (non-admin) user can save a slider value, but can't touch the Backup key
           New-Item 'HKLM:\SOFTWARE\ISO226APO\Backup' -Force | Out-Null
           $pw = 'Iso226-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'
-          net user isotest $pw /add | Out-Null
           $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name isotest -Password $sec -PasswordNeverExpires | Out-Null   # (net user asks Y/N for long passwords)
           function As-Isotest([string]$a) {
             $si = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\reg.exe", $a
             $si.UserName = 'isotest'; $si.Password = $sec; $si.Domain = $env:COMPUTERNAME
@@ -78,7 +78,7 @@ jobs:
           "standard user: ListenDb now $lv; Backup value '$pl'"
           if ($lv -ne 55) { $fail += 'a standard user could not save a slider value' }
           if ($pl) { $fail += 'a standard user could write the Backup key' }
-          net user isotest /delete | Out-Null
+          Remove-LocalUser -Name isotest
           Remove-Item 'HKLM:\SOFTWARE\ISO226APO\Backup' -Force
           Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S', "_?=$dir" -Wait
           if (Test-Path (Join-Path $dir 'ISO226Loudness.exe')) { $fail += 'program left after uninstall' }
