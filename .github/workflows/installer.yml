@@ -59,14 +59,23 @@ jobs:
           New-Item 'HKLM:\SOFTWARE\ISO226APO\Backup' -Force | Out-Null
           $pw = 'Iso226-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'
           net user isotest $pw /add | Out-Null
-          $cred = New-Object Management.Automation.PSCredential('isotest', (ConvertTo-SecureString $pw -AsPlainText -Force))
-          $p1 = Start-Process reg.exe -ArgumentList 'add', 'HKLM\SOFTWARE\ISO226APO', '/v', 'ListenDb', '/t', 'REG_DWORD', '/d', '55', '/f', '/reg:64' -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
-          $p1.WaitForExit()
-          $p2 = Start-Process reg.exe -ArgumentList 'add', 'HKLM\SOFTWARE\ISO226APO\Backup', '/v', 'Planted', '/t', 'REG_SZ', '/d', 'x', '/f', '/reg:64' -Credential $cred -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
-          $p2.WaitForExit()
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          function As-Isotest([string]$a) {
+            $si = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\reg.exe", $a
+            $si.UserName = 'isotest'; $si.Password = $sec; $si.Domain = $env:COMPUTERNAME
+            $si.UseShellExecute = $false; $si.LoadUserProfile = $false; $si.CreateNoWindow = $true
+            $si.WorkingDirectory = $env:SystemRoot
+            $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
+            $pr = [Diagnostics.Process]::Start($si); $pr.WaitForExit()
+            "  reg $a -> exit $($pr.ExitCode) $($pr.StandardError.ReadToEnd().Trim())"
+            return $pr.ExitCode
+          }
+          $e1 = As-Isotest 'add HKLM\SOFTWARE\ISO226APO /v ListenDb /t REG_DWORD /d 55 /f /reg:64'
+          $e2 = As-Isotest 'add HKLM\SOFTWARE\ISO226APO\Backup /v Planted /t REG_SZ /d x /f /reg:64'
+          $e1; $e2
           $lv = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO' -ErrorAction SilentlyContinue).ListenDb
           $pl = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO\Backup' -ErrorAction SilentlyContinue).Planted
-          "standard user: set ListenDb exit $($p1.ExitCode) -> $lv; write to Backup exit $($p2.ExitCode) -> '$pl'"
+          "standard user: ListenDb now $lv; Backup value '$pl'"
           if ($lv -ne 55) { $fail += 'a standard user could not save a slider value' }
           if ($pl) { $fail += 'a standard user could write the Backup key' }
           net user isotest /delete | Out-Null
