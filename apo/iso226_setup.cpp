@@ -65,7 +65,9 @@ static DWORD GetDw(const wchar_t* sub, const wchar_t* name, DWORD def) {
 static bool SetDwAll(const int* vals) {
     static const wchar_t* names[7] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel"};
     HKEY k;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, KEY_SET_VALUE | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
+    // open asking for set-value only (all a standard user is granted); create it only if it's missing
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, KEY_SET_VALUE | W64, &k) != ERROR_SUCCESS &&
+        RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, KEY_SET_VALUE | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
         return false;
     for (int i = 0; i < 7; ++i) {
         DWORD v = (DWORD)vals[i];

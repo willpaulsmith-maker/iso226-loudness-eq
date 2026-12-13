@@ -60,19 +60,19 @@ jobs:
           $pw = 'Iso226-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + '!'
           $sec = ConvertTo-SecureString $pw -AsPlainText -Force
           New-LocalUser -Name isotest -Password $sec -PasswordNeverExpires | Out-Null   # (net user asks Y/N for long passwords)
-          function As-Isotest([string]$a) {
-            $si = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\reg.exe", $a
+          # as the program does it: open the key asking only to set values (RegOpenKeyEx KEY_SET_VALUE), then set one
+          function As-Isotest([string]$sub, [string]$name, $value) {
+            $cmd = "`$k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('$sub', [Microsoft.Win32.RegistryKeyPermissionCheck]::Default, [Security.AccessControl.RegistryRights]::SetValue); `$k.SetValue('$name', $value); 'ok'"
+            $si = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -Command `"$cmd`""
             $si.UserName = 'isotest'; $si.Password = $sec; $si.Domain = $env:COMPUTERNAME
             $si.UseShellExecute = $false; $si.LoadUserProfile = $false; $si.CreateNoWindow = $true
             $si.WorkingDirectory = $env:SystemRoot
             $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
-            $pr = [Diagnostics.Process]::Start($si); $pr.WaitForExit()
-            "  reg $a -> exit $($pr.ExitCode) $($pr.StandardError.ReadToEnd().Trim())"
-            return $pr.ExitCode
+            $pr = [Diagnostics.Process]::Start($si); $out = $pr.StandardOutput.ReadToEnd(); $err = $pr.StandardError.ReadToEnd(); $pr.WaitForExit()
+            "  standard user sets $sub\$name -> $($out.Trim()) $(($err -split "`n")[0].Trim())"
           }
-          $e1 = As-Isotest 'add HKLM\SOFTWARE\ISO226APO /v ListenDb /t REG_DWORD /d 55 /f /reg:64'
-          $e2 = As-Isotest 'add HKLM\SOFTWARE\ISO226APO\Backup /v Planted /t REG_SZ /d x /f /reg:64'
-          $e1; $e2
+          As-Isotest 'SOFTWARE\ISO226APO' 'ListenDb' '[int]55'
+          As-Isotest 'SOFTWARE\ISO226APO\Backup' 'Planted' "'x'"
           $lv = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO' -ErrorAction SilentlyContinue).ListenDb
           $pl = (Get-ItemProperty 'HKLM:\SOFTWARE\ISO226APO\Backup' -ErrorAction SilentlyContinue).Planted
           "standard user: ListenDb now $lv; Backup value '$pl'"
