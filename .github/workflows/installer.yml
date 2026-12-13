@@ -62,7 +62,7 @@ jobs:
           New-LocalUser -Name isotest -Password $sec -PasswordNeverExpires | Out-Null   # (net user asks Y/N for long passwords)
           # as the program does it: open the key asking only to set values (RegOpenKeyEx KEY_SET_VALUE), then set one
           function As-Isotest([string]$sub, [string]$name, $value) {
-            $cmd = "`$k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('$sub', [Microsoft.Win32.RegistryKeyPermissionCheck]::Default, [Security.AccessControl.RegistryRights]::SetValue); `$k.SetValue('$name', $value); 'ok'"
+            $cmd = "`$k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64').OpenSubKey('$sub', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]::SetValue); `$k.SetValue('$name', $value); 'ok'"
             $si = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -Command `"$cmd`""
             $si.UserName = 'isotest'; $si.Password = $sec; $si.Domain = $env:COMPUTERNAME
             $si.UseShellExecute = $false; $si.LoadUserProfile = $false; $si.CreateNoWindow = $true
