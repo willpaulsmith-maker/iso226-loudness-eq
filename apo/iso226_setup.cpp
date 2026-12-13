@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "iso226_dsp.h"
+#include "vinyl_dsp.h"
 
 #define IDR_APO_DLL 101
 
@@ -63,13 +64,14 @@ static DWORD GetDw(const wchar_t* sub, const wchar_t* name, DWORD def) {
     return v;
 }
 static bool SetDwAll(const int* vals) {
-    static const wchar_t* names[7] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel"};
+    static const wchar_t* names[11] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel",
+                                       L"VinylEnabled", L"VinylAmountPct", L"VinylMonoHz", L"VinylWarmthPct"};
     HKEY k;
     // open asking for set-value only (all a standard user is granted); create it only if it's missing
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, KEY_SET_VALUE | W64, &k) != ERROR_SUCCESS &&
         RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, KEY_SET_VALUE | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
         return false;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 11; ++i) {
         DWORD v = (DWORD)vals[i];
         RegSetValueExW(k, names[i], 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
     }
@@ -520,6 +522,10 @@ static void WriteStatus() {
               GetDw(SETTINGS, L"LimitDb", 999), GetDw(SETTINGS, L"Enabled", 999), GetDw(SETTINGS, L"Extrapolate", 999),
               GetDw(SETTINGS, L"KeepLevel", 999));
     add(sb);
+    wsprintfW(sb, L"Vinyl: Enabled=%lu Amount=%lu MonoHz=%lu Warmth=%lu",
+              GetDw(SETTINGS, L"VinylEnabled", 999), GetDw(SETTINGS, L"VinylAmountPct", 999),
+              GetDw(SETTINGS, L"VinylMonoHz", 999), GetDw(SETTINGS, L"VinylWarmthPct", 999));
+    add(sb);
     add(L"Our CLSID: " + std::wstring(CLSID_STR));
     for (auto& e : ListEndpoints()) {
         add(L"");
@@ -591,18 +597,21 @@ static void RestartAudio() {
 
 // ------------------------------------------------------------------ GUI
 enum {
-    ID_LISTEN = 201, ID_REF, ID_STRENGTH, ID_LIMIT,
-    ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP,
+    ID_LISTEN = 201, ID_REF, ID_STRENGTH, ID_LIMIT, ID_VAMOUNT, ID_VMONO, ID_VWARMTH,
+    ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL,
     ID_LIST = 220, ID_ATTACH = 230, ID_REFRESH, ID_UNINSTALL, ID_LOG, ID_STATUS = 240,
     ID_LBL = 300
 };
-static HWND g_main, g_tb[4], g_lbl[4], g_chk[4], g_list, g_status;
+// sliders 0-3: loudness, 4-6: vinyl (amount, mono bass, warmth); checkboxes 0-3: loudness, 4: vinyl
+constexpr int NTB = 7, NCHK = 5;
+static HWND g_main, g_tb[NTB], g_lbl[NTB], g_chk[NCHK], g_list, g_status;
 static RECT GRAPH = {10, 10, 690, 215};
 static double g_s = 1.0;
 static HFONT g_font;
 static HWND g_btn[4];
 static bool g_ready = false;
-static const wchar_t* LABELS[4] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)"};
+static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
+                                     L"Vinyl amount (%)", L"Mono bass below (Hz)", L"Warmth (%)"};
 static std::vector<Endpoint> g_eps;
 
 static iso226::Params CurrentParams() {
@@ -617,17 +626,32 @@ static iso226::Params CurrentParams() {
     return p;
 }
 
+static vinyl::Params CurrentVinyl() {
+    vinyl::Params v;
+    v.enabled = SendMessageW(g_chk[4], BM_GETCHECK, 0, 0) == BST_CHECKED;
+    v.amount = (int)SendMessageW(g_tb[4], TBM_GETPOS, 0, 0);
+    v.monoHz = (int)SendMessageW(g_tb[5], TBM_GETPOS, 0, 0);
+    v.warmth = (int)SendMessageW(g_tb[6], TBM_GETPOS, 0, 0);
+    return v;
+}
+
 static void SetStatus(const std::wstring& s) { SetWindowTextW(g_status, s.c_str()); }
 
 // Shows the slider values and redraws the graph; with save, also writes them for the driver.
 static void PushSettings(bool save = true) {
     iso226::Params p = CurrentParams();
-    for (int i = 0; i < 4; ++i) {
+    vinyl::Params v = CurrentVinyl();
+    for (int i = 0; i < NTB; ++i) {
         wchar_t t[96];
-        wsprintfW(t, L"%s: %d", LABELS[i], (int)SendMessageW(g_tb[i], TBM_GETPOS, 0, 0));
+        const int pos = (int)SendMessageW(g_tb[i], TBM_GETPOS, 0, 0);
+        if (i == 5 && pos < 40) wsprintfW(t, L"%s: off", LABELS[i]);
+        else wsprintfW(t, L"%s: %d", LABELS[i], pos);
         SetWindowTextW(g_lbl[i], t);
+        EnableWindow(g_tb[i], i < 4 || v.enabled);
+        EnableWindow(g_lbl[i], i < 4 || v.enabled);
     }
-    int vals[7] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel};
+    int vals[11] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel,
+                    v.enabled, v.amount, v.monoHz, v.warmth};
     if (save && !SetDwAll(vals)) {
         // settings key not yet open to users (portable exe, or a version before the installer did it):
         // one UAC prompt, once, then never again
@@ -681,6 +705,16 @@ static void DrawGraph(HDC dc) {
     iso226::targetGains(p, t);
     double lo = 0, hi = 0;
     for (double v : t) { lo = std::min(lo, v); hi = std::max(hi, v); }
+    // the vinyl stage's response (what mono content hears: rumble filter + tone), when it is on
+    vinyl::Coeffs vc;
+    vinyl::design(CurrentVinyl(), 48000.0, vc);
+    const int NV = 120;
+    double vf[NV], vr[NV];
+    for (int i = 0; i < NV; ++i) {
+        vf[i] = 20.0 * std::pow(1000.0, i / (NV - 1.0));
+        vr[i] = vinyl::responseDb(vc, 48000.0, vf[i]);
+        if (vc.on && vf[i] >= 25) { lo = std::min(lo, vr[i]); hi = std::max(hi, vr[i]); }
+    }
     const double ymax = std::max(5.0, hi) + 2, ymin = std::min(-5.0, lo) - 2;
     TEXTMETRICW tm = {};
     GetTextMetricsW(m, &tm);
@@ -716,9 +750,30 @@ static void DrawGraph(HDC dc) {
         const double g = p.enabled ? t[i] : 0.0;
         if (i == 0) MoveToEx(m, X(iso226::FREQ[i]), Y(g), nullptr); else LineTo(m, X(iso226::FREQ[i]), Y(g));
     }
+    HPEN vpen = CreatePen(PS_SOLID, 2, RGB(41, 98, 168));
+    if (vc.on) {
+        SelectObject(m, vpen);
+        for (int i = 0; i < NV; ++i) {
+            const double g = std::max(vr[i], ymin);
+            if (i == 0) MoveToEx(m, X(vf[i]), Y(g), nullptr); else LineTo(m, X(vf[i]), Y(g));
+        }
+    }
+    // legend
+    {
+        int lx = L + 8, ly = T + 2;
+        SelectObject(m, curve);
+        MoveToEx(m, lx, ly + tm.tmHeight / 2, nullptr); LineTo(m, lx + 18, ly + tm.tmHeight / 2);
+        TextOutW(m, lx + 24, ly, L"Loudness", 8);
+        if (vc.on) {
+            ly += tm.tmHeight + 2;
+            SelectObject(m, vpen);
+            MoveToEx(m, lx, ly + tm.tmHeight / 2, nullptr); LineTo(m, lx + 18, ly + tm.tmHeight / 2);
+            TextOutW(m, lx + 24, ly, L"Vinyl (mono bass, crosstalk and warmth not shown)", 49);
+        }
+    }
     BitBlt(dc, GRAPH.left, GRAPH.top, W, H, m, 0, 0, SRCCOPY);
     SelectObject(m, oldBmp);
-    DeleteObject(bmp); DeleteObject(grid); DeleteObject(zero); DeleteObject(curve); DeleteDC(m);
+    DeleteObject(bmp); DeleteObject(grid); DeleteObject(zero); DeleteObject(curve); DeleteObject(vpen); DeleteDC(m);
 }
 
 // Install the driver, attach it to `sel`, restart Windows Audio (needs elevation). Returns the number
@@ -813,7 +868,7 @@ static void Layout(HWND h) {
     const int W = c.right, H = c.bottom;
     const int m = (int)(10 * g_s), rowH = (int)(32 * g_s), chkH = (int)(22 * g_s), btnH = (int)(28 * g_s), stH = (int)(22 * g_s);
     const int lblH = (int)(20 * g_s);
-    int avail = H - (4 * rowH + 2 * chkH + btnH + stH) - 8 * m;
+    int avail = H - (NTB * rowH + 3 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
     int y = m;
@@ -832,6 +887,14 @@ static void Layout(HWND h) {
     SetWindowPos(g_chk[2], nullptr, x3, y, std::max(W - x3 - m, (int)(200 * g_s)), chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[3], nullptr, x1, y + chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
     y += 2 * chkH + m / 4 + m;
+    SetWindowPos(g_chk[4], nullptr, x1, y, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    y += chkH;
+    for (int i = 4; i < NTB; ++i) {
+        SetWindowPos(g_lbl[i], nullptr, m, y + (rowH - lblH) / 2, lw, lblH, SWP_NOZORDER);
+        SetWindowPos(g_tb[i], nullptr, m + lw, y, std::max(W - 2 * m - lw, 50), rowH, SWP_NOZORDER);
+        y += rowH;
+    }
+    y += m;
     SetWindowPos(g_list, nullptr, m, y, W - 2 * m, listH, SWP_NOZORDER);
     ListView_SetColumnWidth(g_list, 0, (W - 2 * m) * 62 / 100);
     ListView_SetColumnWidth(g_list, 1, (W - 2 * m) * 34 / 100);
@@ -860,15 +923,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) g_font = CreateFontIndirectW(&ncm.lfMessageFont);
         }
         HFONT font = g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-        const int vals[4] = {(int)GetDw(SETTINGS, L"ListenDb", 60), (int)GetDw(SETTINGS, L"RefDb", 83),
-                             (int)GetDw(SETTINGS, L"StrengthPct", 100), (int)GetDw(SETTINGS, L"LimitDb", 15)};
-        const int lo[4] = {10, 10, 0, 3}, hi[4] = {120, 120, 100, 30};
-        for (int i = 0; i < 4; ++i) {
+        const int vals[NTB] = {(int)GetDw(SETTINGS, L"ListenDb", 60), (int)GetDw(SETTINGS, L"RefDb", 83),
+                               (int)GetDw(SETTINGS, L"StrengthPct", 100), (int)GetDw(SETTINGS, L"LimitDb", 15),
+                               (int)GetDw(SETTINGS, L"VinylAmountPct", 100), (int)GetDw(SETTINGS, L"VinylMonoHz", 150),
+                               (int)GetDw(SETTINGS, L"VinylWarmthPct", 30)};
+        const int lo[NTB] = {10, 10, 0, 3, 0, 0, 0}, hi[NTB] = {120, 120, 100, 30, 100, 300, 100};
+        const int tic[NTB] = {10, 10, 10, 3, 10, 50, 10};
+        for (int i = 0; i < NTB; ++i) {
             const int y = 225 + i * 34;
             g_lbl[i] = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 10, y + 4, 230, 20, h, (HMENU)(INT_PTR)(ID_LBL + i), nullptr, nullptr);
             g_tb[i] = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_AUTOTICKS, 245, y, 445, 30, h, (HMENU)(INT_PTR)(ID_LISTEN + i), nullptr, nullptr);
             SendMessageW(g_tb[i], TBM_SETRANGE, TRUE, MAKELONG(lo[i], hi[i]));
-            SendMessageW(g_tb[i], TBM_SETTICFREQ, (i < 2) ? 10 : (i == 2 ? 10 : 3), 0);
+            SendMessageW(g_tb[i], TBM_SETTICFREQ, tic[i], 0);
             SendMessageW(g_tb[i], TBM_SETPOS, TRUE, std::min(hi[i], std::max(lo[i], vals[i])));
             SendMessageW(g_lbl[i], WM_SETFONT, (WPARAM)font, TRUE);
         }
@@ -879,7 +945,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SendMessageW(g_chk[3], BM_SETCHECK, GetDw(SETTINGS, L"KeepLevel", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(g_chk[0], BM_SETCHECK, GetDw(SETTINGS, L"Enabled", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(g_chk[1], BM_SETCHECK, GetDw(SETTINGS, L"Extrapolate", 1) ? BST_CHECKED : BST_UNCHECKED, 0);
-        for (int i = 0; i < 4; ++i) SendMessageW(g_chk[i], WM_SETFONT, (WPARAM)font, TRUE);
+        g_chk[4] = CreateWindowExW(0, L"BUTTON", L"Vinyl feel (mono bass, rumble filter, softer top, narrower stereo, 2nd-harmonic warmth)",
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 406, 600, 20, h, (HMENU)ID_VINYL, nullptr, nullptr);
+        SendMessageW(g_chk[4], BM_SETCHECK, GetDw(SETTINGS, L"VinylEnabled", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
+        for (int i = 0; i < NCHK; ++i) SendMessageW(g_chk[i], WM_SETFONT, (WPARAM)font, TRUE);
 
         g_list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 10, 390, 680, 100, h, (HMENU)ID_LIST, nullptr, nullptr);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
@@ -912,7 +981,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mi = (MINMAXINFO*)l;
-        RECT r = {0, 0, (int)(680 * g_s), (int)(560 * g_s)};
+        RECT r = {0, 0, (int)(680 * g_s), (int)(700 * g_s)};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         mi->ptMinTrackSize.x = r.right - r.left;
         mi->ptMinTrackSize.y = r.bottom - r.top;
@@ -923,7 +992,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
-        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: PushSettings(); break;
+        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: PushSettings(); break;
         case ID_ATTACH: DoAttach(); break;
         case ID_REFRESH: RefreshList(); break;
         case ID_UNINSTALL: DoUninstall(); break;
@@ -1028,7 +1097,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     ReleaseDC(nullptr, sd);
     RECT wa;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    RECT rc = {0, 0, (int)(720 * sc), (int)(640 * sc)};
+    RECT rc = {0, 0, (int)(720 * sc), (int)(780 * sc)};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     int ww = std::min((int)(rc.right - rc.left), (int)(wa.right - wa.left));
     int wh = std::min((int)(rc.bottom - rc.top), (int)(wa.bottom - wa.top));

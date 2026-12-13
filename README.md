@@ -3,12 +3,13 @@
 System-wide ISO 226:2003 (Fletcher-Munson) loudness compensation for Windows 11, with a listening-level slider (10-120 dB SPL).
 A single exe (`ISO226Loudness.exe`) embeds a Windows Audio Processing Object (APO) DLL, installs it, and attaches it to the playback devices you tick.
 
-**Download: [bin/ISO226Loudness-Setup-v15.exe](bin/ISO226Loudness-Setup-v15.exe)** (installer: Program Files, Start menu,
-uninstall from Settings ▸ Apps, which also detaches the filter), or the portable [bin/ISO226Loudness_v15.exe](bin/ISO226Loudness_v15.exe).
-Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_Loudness_User_Manual.pdf)**. v15 (2026-12-13): the program no longer asks for administrator rights every time it opens; Windows asks only for Attach and Uninstall (the buttons with the shield), and moving the sliders never asks. v14 (2026-11-30): with *Keep overall level* on, peaks that the boost pushes past full scale are now turned down by a limiter (-1 dBFS, all channels together) instead of being clipped, which distorted loud music with a big bass boost. v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
+**Download: [bin/ISO226Loudness-Setup-v16.exe](bin/ISO226Loudness-Setup-v16.exe)** (installer: Program Files, Start menu,
+uninstall from Settings ▸ Apps, which also detaches the filter), or the portable [bin/ISO226Loudness_v16.exe](bin/ISO226Loudness_v16.exe).
+Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_Loudness_User_Manual.pdf)**. v16 (2026-12-13): optional **Vinyl feel** stage, run before the loudness filters: mono bass below an adjustable frequency (side-channel Linkwitz-Riley high-pass, as a cutting lathe's elliptical EQ does), 25 Hz rumble filter, cartridge-like crosstalk (about -26 dB, worse at high frequencies), +1 dB at 200 Hz / -1 dB at 3.2 kHz / -2.5 dB shelf from 10 kHz, and level-dependent 2nd-harmonic warmth (band-limited, so no aliasing). Off by default; tick it and use the Vinyl amount, Mono bass and Warmth sliders. v15 (2026-12-13): the program no longer asks for administrator rights every time it opens; Windows asks only for Attach and Uninstall (the buttons with the shield), and moving the sliders never asks. v14 (2026-11-30): with *Keep overall level* on, peaks that the boost pushes past full scale are now turned down by a limiter (-1 dBFS, all channels together) instead of being clipped, which distorted loud music with a big bass boost. v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
 (within 0.3 dB; v12 dipped up to 2.8 dB in the bass between bands). Installing v15 over an earlier version updates an attached driver by itself.
 
 ## Layout
+- `apo/vinyl_dsp.h` - vinyl feel stage (v16)
 - `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)
 - `apo/iso226_apo.cpp` - the APO COM DLL (aggregation, registry-driven live settings, log to `C:\ProgramData\ISO226APO\apo.log`)
 - `apo/iso226_setup.cpp` - Win32 installer/controller GUI (embeds the DLL as resource 101)
@@ -19,6 +20,7 @@ Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_L
 ## Build (Linux/WSL, mingw-w64)
 ```
 cd apo && bash build_setup.sh     # produces ISO226Loudness.exe
+sh installer/build_installer.sh 16   # produces bin/ISO226Loudness-Setup-v16.exe (needs nsis)
 ```
 
 ## Troubleshooting notes

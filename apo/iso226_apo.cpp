@@ -3,7 +3,8 @@
 //
 //   CLSID {48A686E6-241A-428D-B4B5-677587FBA0A1}
 //   Settings: HKLM\SOFTWARE\ISO226APO (DWORDs, live-reloaded)
-//     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate
+//     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate, KeepLevel
+//     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters)
 //
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "iso226_dsp.h"
+#include "vinyl_dsp.h"
 
 // {48A686E6-241A-428D-B4B5-677587FBA0A1}
 static const CLSID CLSID_ISO226APO =
@@ -220,6 +222,8 @@ public:
         m_state.assign((size_t)m_ch * iso226::NB * 2, 0.0);
         m_frame.assign(m_ch ? m_ch : 1, 0.0);
         m_lim.init(fmt.fFramesPerSecond);
+        m_vin.init(m_ch, fmt.dwChannelMask);
+        m_localV = vinyl::Coeffs();
         m_fs.store(fmt.fFramesPerSecond);
         m_localVer = 0;  // force pull of fresh coefficients
         m_local = iso226::Coeffs();
@@ -247,6 +251,7 @@ public:
         if (ci->u32BufferFlags == BUFFER_SILENT) {
             std::fill(m_state.begin(), m_state.end(), 0.0);  // let filter tails die
             m_lim.reset();
+            m_vin.reset();
             return;
         }
         if (ci->u32BufferFlags != BUFFER_VALID || m_ch == 0) return;
@@ -257,7 +262,10 @@ public:
         if (src != dst) memcpy(dst, src, (size_t)frames * m_ch * sizeof(float));
 
         PullCoeffs();
-        if (m_resetState.exchange(false)) std::fill(m_state.begin(), m_state.end(), 0.0);
+        if (m_resetState.exchange(false)) {
+            std::fill(m_state.begin(), m_state.end(), 0.0);
+            m_vin.reset();
+        }
         Filter(dst, frames);
     }
     STDMETHODIMP_(UINT32) CalcInputFrames(UINT32 out) override { return out; }
@@ -310,6 +318,7 @@ private:
         if (TryEnterCriticalSection(&m_cs)) {
             if (m_pendingVer != m_localVer) {
                 m_local = m_pending;
+                m_localV = m_pendingV;
                 m_localVer = m_pendingVer;
             }
             LeaveCriticalSection(&m_cs);
@@ -319,12 +328,18 @@ private:
     void Filter(float* buf, UINT32 frames) {
         const int n = m_local.n;
         const double pre = m_local.pre;
-        if (n == 0 && pre == 1.0 && !m_lim.active()) return;  // bypass
+        const bool vin = m_localV.on != 0;
+        if (n == 0 && pre == 1.0 && !vin && !m_lim.active()) {  // bypass
+            m_vin.frame(m_localV, nullptr);  // (just notes that the vinyl stage is off)
+            return;
+        }
         const UINT32 ch = m_ch;
         double* f = m_frame.data();
         for (UINT32 i = 0; i < frames; ++i) {
+            for (UINT32 c = 0; c < ch; ++c) f[c] = (double)buf[i * ch + c];
+            if (vin) m_vin.frame(m_localV, f);   // vinyl stage first, then the loudness filters
             for (UINT32 c = 0; c < ch; ++c) {
-                double x = (double)buf[i * ch + c] * pre;
+                double x = f[c] * pre;
                 double* z = &m_state[(size_t)c * iso226::NB * 2];
                 for (int k = 0; k < n; ++k) {
                     const iso226::Biquad& q = m_local.bq[k];
@@ -392,8 +407,18 @@ private:
         if (fs <= 0) fs = 48000.0;
         iso226::Coeffs c;
         iso226::design(p, fs, c);
+
+        vinyl::Params vp;
+        vp.enabled = (int)ReadDword(key, L"VinylEnabled", 0);
+        vp.amount = (int)ReadDword(key, L"VinylAmountPct", 100);
+        vp.monoHz = (int)ReadDword(key, L"VinylMonoHz", 150);
+        vp.warmth = (int)ReadDword(key, L"VinylWarmthPct", 30);
+        vinyl::Coeffs cv;
+        vinyl::design(vp, fs, cv);
+
         EnterCriticalSection(&m_cs);
         m_pending = c;
+        m_pendingV = cv;
         ++m_pendingVer;
         LeaveCriticalSection(&m_cs);
     }
@@ -410,7 +435,10 @@ private:
 
     iso226::Coeffs m_pending;       // guarded by m_cs
     unsigned m_pendingVer = 0;      // guarded by m_cs
+    vinyl::Coeffs m_pendingV;       // guarded by m_cs
     iso226::Coeffs m_local;         // RT thread only
+    vinyl::Coeffs m_localV;         // RT thread only
+    vinyl::Processor m_vin;         // RT thread only
     unsigned m_localVer = 0;        // RT thread only
     std::vector<double> m_state;    // RT thread only: 2 doubles per biquad per channel
     std::vector<double> m_frame;    // RT thread only: one frame between the filters and the limiter
