@@ -764,18 +764,6 @@ static void DrawGraph(HDC dc) {
     for (int i = 0; i < NR; ++i) {
         if (i == 0) MoveToEx(m, X(rf[i]), Y(rr[i]), nullptr); else LineTo(m, X(rf[i]), Y(rr[i]));
     }
-    // the ISO 226 target at its 29 frequencies (20 Hz - 12.5 kHz)
-    {
-        HBRUSH dot = CreateSolidBrush(p.enabled ? RGB(192, 57, 43) : RGB(160, 160, 160));
-        HGDIOBJ ob = SelectObject(m, dot), op = SelectObject(m, GetStockObject(NULL_PEN));
-        const int r = std::max(2, (int)(3 * g_s));
-        for (int i = 0; i < iso226::NB; ++i) {
-            const double g = p.enabled ? t[i] : 0.0;
-            Ellipse(m, X(iso226::FREQ[i]) - r, Y(g) - r, X(iso226::FREQ[i]) + r + 1, Y(g) + r + 1);
-        }
-        SelectObject(m, ob); SelectObject(m, op);
-        DeleteObject(dot);
-    }
     HPEN vpen = CreatePen(PS_SOLID, 2, RGB(41, 98, 168));
     if (vc.on) {
         SelectObject(m, vpen);
@@ -789,7 +777,7 @@ static void DrawGraph(HDC dc) {
         int lx = L + 8, ly = T + 2;
         SelectObject(m, curve);
         MoveToEx(m, lx, ly + tm.tmHeight / 2, nullptr); LineTo(m, lx + 18, ly + tm.tmHeight / 2);
-        TextOutW(m, lx + 24, ly, L"Loudness filter (dots: ISO 226 data, which ends at 12.5 kHz)", lstrlenW(L"Loudness filter (dots: ISO 226 data, which ends at 12.5 kHz)"));
+        TextOutW(m, lx + 24, ly, L"Loudness filter", lstrlenW(L"Loudness filter"));
         if (vc.on) {
             ly += tm.tmHeight + 2;
             SelectObject(m, vpen);
