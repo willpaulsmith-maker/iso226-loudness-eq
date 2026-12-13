@@ -1,0 +1,46 @@
+# Builds the Android app (android/) into an APK. Signed with the key in the repository's Actions secrets
+# ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD when they exist (then each new APK installs over the
+# last); otherwise with a throwaway debug key (uninstall the old app before installing a new build).
+name: Android
+
+on:
+  push:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+            echo "signing with the release key"
+          else
+            echo "no release key in the secrets: signing with a debug key"
+          fi
+      - name: Build
+        run: gradle -p android --no-daemon assembleRelease
+      - name: Name the APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/ISO226Loudness-Android.apk
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ISO226Loudness-Android
+          path: out/ISO226Loudness-Android.apk

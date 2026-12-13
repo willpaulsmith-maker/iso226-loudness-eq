@@ -3,3 +3,7 @@
 *.zip
 __pycache__/
 apo/ISO226Loudness.exe
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

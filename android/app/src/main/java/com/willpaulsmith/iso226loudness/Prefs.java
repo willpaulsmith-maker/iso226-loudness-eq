@@ -1,0 +1,102 @@
+package com.willpaulsmith.iso226loudness;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+
+/** Settings (SharedPreferences) and the listening level, fixed or worked out from the phone's volume. */
+final class Prefs {
+    private Prefs() {}
+
+    static final String ENABLED = "enabled";
+    static final String FOLLOW = "follow_volume";     // true: listening level follows the volume buttons
+    static final String MAX_SPL = "max_spl";          // follow mode: dB SPL at full volume
+    static final String LISTEN = "listen";            // fixed mode: dB SPL
+    static final String REF = "ref";
+    static final String STRENGTH = "strength";
+    static final String LIMIT = "limit";
+    static final String EXTRAP = "extrapolate";
+    static final String KEEP = "keep_level";
+    static final String HOLD = "hold_treble";
+    static final String VINYL = "vinyl";
+    static final String VINYL_AMT = "vinyl_amount";
+    static final String BOOT = "start_at_boot";
+
+    static SharedPreferences get(Context c) {
+        return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    }
+
+    /** The curve parameters, with the listening level as it is right now. */
+    static Dsp.Params params(Context c) {
+        SharedPreferences s = get(c);
+        Dsp.Params p = new Dsp.Params();
+        p.listen = currentListen(c);
+        p.ref = s.getInt(REF, 83);
+        p.strength = s.getInt(STRENGTH, 100);
+        p.limit = s.getInt(LIMIT, 15);
+        p.extrapolate = s.getBoolean(EXTRAP, true);
+        p.holdTreble = s.getBoolean(HOLD, false);
+        p.vinyl = s.getBoolean(VINYL, false);
+        p.vinylAmount = s.getInt(VINYL_AMT, 100);
+        return p;
+    }
+
+    static double currentListen(Context c) {
+        SharedPreferences s = get(c);
+        if (!s.getBoolean(FOLLOW, true)) return s.getInt(LISTEN, 60);
+        return Math.max(0.0, s.getInt(MAX_SPL, 100) + volumeDb(c));
+    }
+
+    // ---------------------------------------------------------------- the phone's volume
+    /**
+     * How far (dB) the media volume is below full volume, on the current output. Android's own volume
+     * curve for that output when it reports one; otherwise (some Bluetooth headphones, where the phone
+     * hands the volume to the headphones) 50 dB spread evenly over the volume steps.
+     */
+    static double volumeDb(Context c) {
+        AudioManager am = c.getSystemService(AudioManager.class);
+        int idx = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (max <= 0) return 0;
+        if (idx <= 0) return -120;
+        int dev = outputType(am);
+        try {
+            float d = am.getStreamVolumeDb(AudioManager.STREAM_MUSIC, idx, dev);
+            float dMax = am.getStreamVolumeDb(AudioManager.STREAM_MUSIC, max, dev);
+            float dMin = am.getStreamVolumeDb(AudioManager.STREAM_MUSIC, 1, dev);
+            if (!Float.isNaN(d) && !Float.isNaN(dMax) && !Float.isNaN(dMin) && dMax - dMin > 6)
+                return Math.max(-120.0, d - dMax);
+        } catch (RuntimeException ignored) {
+            // falls through to the even spread
+        }
+        return -50.0 * (1.0 - idx / (double) max);
+    }
+
+    /** Volume step now and the number of steps, for display. */
+    static int[] volumeSteps(Context c) {
+        AudioManager am = c.getSystemService(AudioManager.class);
+        return new int[] {am.getStreamVolume(AudioManager.STREAM_MUSIC), am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)};
+    }
+
+    /** The kind of output media is most likely going to: headphones of any sort first, else the speaker. */
+    static int outputType(AudioManager am) {
+        final int[] order = {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26 /* TYPE_BLE_HEADSET (API 31) */, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE};
+        AudioDeviceInfo[] devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+        for (int t : order)
+            for (AudioDeviceInfo d : devs)
+                if (d.getType() == t) return t;
+        return AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+    }
+
+    static String outputName(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: case 26: return "Bluetooth";
+            case AudioDeviceInfo.TYPE_USB_HEADSET: case AudioDeviceInfo.TYPE_USB_DEVICE: return "USB";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: case AudioDeviceInfo.TYPE_WIRED_HEADSET: return "wired headphones";
+            default: return "speaker";
+        }
+    }
+}

@@ -1,0 +1,240 @@
+package com.willpaulsmith.iso226loudness;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.CompoundButton;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+/** The settings screen. Everything is saved at once; the service picks changes up by itself. */
+public class MainActivity extends Activity {
+
+    private SharedPreferences prefs;
+    private LinearLayout col;
+    private GraphView graph;
+    private TextView status, followInfo;
+    private View followGroup, fixedGroup;
+    private View vinylGroup;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private float dp;
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            refresh();
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = Prefs.get(this);
+        dp = getResources().getDisplayMetrics().density;
+
+        ScrollView scroll = new ScrollView(this);
+        col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * dp);
+        col.setPadding(pad, pad, pad, pad);
+        scroll.addView(col);
+        setContentView(scroll);
+
+        TextView title = new TextView(this);
+        title.setText("ISO 226 Loudness");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(title);
+
+        Switch on = addSwitch("Loudness filter on", Prefs.ENABLED, false);
+        on.setOnCheckedChangeListener((v, c) -> {
+            prefs.edit().putBoolean(Prefs.ENABLED, c).apply();
+            if (c) LoudnessService.start(this); else LoudnessService.stop(this);
+            refresh();
+        });
+
+        status = new TextView(this);
+        status.setPadding(0, (int) (4 * dp), 0, (int) (8 * dp));
+        col.addView(status);
+
+        graph = new GraphView(this, status.getCurrentTextColor());
+        col.addView(graph);
+
+        // ---- listening level
+        heading("Listening level");
+        RadioGroup mode = new RadioGroup(this);
+        RadioButton rFollow = new RadioButton(this), rFixed = new RadioButton(this);
+        rFollow.setText("Follow the phone's volume buttons");
+        rFixed.setText("Fixed level (set with the slider)");
+        rFollow.setId(View.generateViewId());
+        rFixed.setId(View.generateViewId());
+        mode.addView(rFollow);
+        mode.addView(rFixed);
+        col.addView(mode);
+        boolean follow = prefs.getBoolean(Prefs.FOLLOW, true);
+        mode.check(follow ? rFollow.getId() : rFixed.getId());
+        mode.setOnCheckedChangeListener((g, id) -> {
+            prefs.edit().putBoolean(Prefs.FOLLOW, id == rFollow.getId()).apply();
+            showModeGroups();
+            refresh();
+        });
+
+        LinearLayout fg = group();
+        addSlider(fg, "Level at full volume", "%d dB SPL", Prefs.MAX_SPL, 100, 70, 130);
+        followInfo = new TextView(this);
+        fg.addView(followInfo);
+        note(fg, "How loud your usual headphones or speaker play at full volume. About 100 dB SPL is typical for "
+                + "headphones; lower it if quiet listening sounds too bass-heavy.");
+        followGroup = fg;
+
+        LinearLayout xg = group();
+        addSlider(xg, "Listening level", "%d dB SPL", Prefs.LISTEN, 60, 10, 120);
+        fixedGroup = xg;
+        showModeGroups();
+
+        // ---- the curve
+        heading("Curve");
+        addSlider(col, "Reference level", "%d dB SPL", Prefs.REF, 83, 10, 120);
+        addSlider(col, "Strength", "%d %%", Prefs.STRENGTH, 100, 0, 100);
+        addSlider(col, "Max boost / cut", "%d dB", Prefs.LIMIT, 15, 3, 30);
+        addSwitch("Extrapolate beyond ISO 226 range (20-90 phon)", Prefs.EXTRAP, true);
+        addSwitch("Keep overall level (no headroom cut; peaks are limited)", Prefs.KEEP, true);
+        addSwitch("Hold the treble boost above 12.5 kHz (ISO 226 has no data there; off = fade to flat)", Prefs.HOLD, false);
+
+        // ---- vinyl
+        heading("Vinyl");
+        Switch vin = addSwitch("Vinyl tone (rumble filter, a little low-mid body, softer top)", Prefs.VINYL, false);
+        LinearLayout vg = group();
+        addSlider(vg, "Vinyl amount", "%d %%", Prefs.VINYL_AMT, 100, 0, 100);
+        vinylGroup = vg;
+        vin.setOnCheckedChangeListener((v, c) -> {
+            prefs.edit().putBoolean(Prefs.VINYL, c).apply();
+            vinylGroup.setVisibility(c ? View.VISIBLE : View.GONE);
+            refresh();
+        });
+        vinylGroup.setVisibility(vin.isChecked() ? View.VISIBLE : View.GONE);
+        note(col, "The mono bass, crosstalk and warmth of the Windows version need to mix the channels or add "
+                + "harmonics, which Android only allows on a rooted phone.");
+
+        // ---- other
+        heading("Other");
+        addSwitch("Start when the phone starts", Prefs.BOOT, false);
+        note(col, "Only one app can use Android's system-wide audio effect at a time: turn off other equaliser "
+                + "apps (and your phone's own sound effects, if it has an option for them) if this has no effect.");
+
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+
+        // was on when the app was last closed (or the service was stopped by the system): start it again
+        if (prefs.getBoolean(Prefs.ENABLED, false) && !LoudnessService.running) LoudnessService.start(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(tick);
+    }
+
+    private void refresh() {
+        boolean on = prefs.getBoolean(Prefs.ENABLED, false);
+        status.setText(on ? LoudnessService.status : "Off");
+        Dsp.Params p = Prefs.params(this);
+        if (followInfo != null) {
+            int[] v = Prefs.volumeSteps(this);
+            followInfo.setText(String.format(Locale.UK, "Now: volume %d of %d on %s, %.1f dB below full, so %.0f dB SPL",
+                    v[0], v[1], Prefs.outputName(Prefs.outputType(getSystemService(android.media.AudioManager.class))),
+                    -Prefs.volumeDb(this), p.listen));
+        }
+        graph.set(p, true);
+    }
+
+    private void showModeGroups() {
+        boolean follow = prefs.getBoolean(Prefs.FOLLOW, true);
+        followGroup.setVisibility(follow ? View.VISIBLE : View.GONE);
+        fixedGroup.setVisibility(follow ? View.GONE : View.VISIBLE);
+    }
+
+    // ---------------------------------------------------------------- building the screen
+    private void heading(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(17);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, (int) (18 * dp), 0, (int) (4 * dp));
+        col.addView(t);
+    }
+
+    private void note(LinearLayout parent, String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(12);
+        t.setAlpha(0.75f);
+        t.setPadding(0, (int) (2 * dp), 0, (int) (6 * dp));
+        parent.addView(t);
+    }
+
+    private LinearLayout group() {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        col.addView(g, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return g;
+    }
+
+    private Switch addSwitch(String label, String key, boolean def) {
+        Switch s = new Switch(this);
+        s.setText(label);
+        s.setChecked(prefs.getBoolean(key, def));
+        s.setPadding(0, (int) (6 * dp), 0, (int) (6 * dp));
+        s.setOnCheckedChangeListener((CompoundButton v, boolean c) -> {
+            prefs.edit().putBoolean(key, c).apply();
+            refresh();
+        });
+        col.addView(s);
+        return s;
+    }
+
+    private void addSlider(LinearLayout parent, String label, String fmt, String key, int def, int min, int max) {
+        TextView t = new TextView(this);
+        SeekBar bar = new SeekBar(this);
+        bar.setMin(min);
+        bar.setMax(max);
+        bar.setProgress(Math.min(max, Math.max(min, prefs.getInt(key, def))));
+        Runnable show = () -> t.setText(label + ": " + String.format(Locale.UK, fmt, bar.getProgress()));
+        show.run();
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean fromUser) {
+                show.run();
+                if (fromUser) {
+                    prefs.edit().putInt(key, v).apply();
+                    refresh();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        t.setPadding(0, (int) (8 * dp), 0, 0);
+        parent.addView(t);
+        parent.addView(bar);
+    }
+}
