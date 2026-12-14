@@ -14,6 +14,8 @@
 #include <aclapi.h>
 #include <shellapi.h>
 #include <sddl.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
 
 #include <algorithm>
 #include <string>
@@ -64,14 +66,15 @@ static DWORD GetDw(const wchar_t* sub, const wchar_t* name, DWORD def) {
     return v;
 }
 static bool SetDwAll(const int* vals) {
-    static const wchar_t* names[12] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel",
-                                       L"VinylEnabled", L"VinylAmountPct", L"VinylMonoHz", L"VinylWarmthPct", L"HoldTreble"};
+    static const wchar_t* names[13] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel",
+                                       L"VinylEnabled", L"VinylAmountPct", L"VinylMonoHz", L"VinylWarmthPct", L"HoldTreble",
+                                       L"FollowVolume"};
     HKEY k;
     // open asking for set-value only (all a standard user is granted); create it only if it's missing
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, KEY_SET_VALUE | W64, &k) != ERROR_SUCCESS &&
         RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, KEY_SET_VALUE | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
         return false;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 13; ++i) {
         DWORD v = (DWORD)vals[i];
         RegSetValueExW(k, names[i], 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
     }
@@ -600,13 +603,13 @@ static void RestartAudio() {
 // ------------------------------------------------------------------ GUI
 enum {
     ID_LISTEN = 201, ID_REF, ID_STRENGTH, ID_LIMIT, ID_VAMOUNT, ID_VMONO, ID_VWARMTH,
-    ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL, ID_HOLD,
+    ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL, ID_HOLD, ID_FOLLOW,
     ID_LIST = 220, ID_ATTACH = 230, ID_REFRESH, ID_UNINSTALL, ID_LOG, ID_STATUS = 240,
     ID_LBL = 300
 };
 // sliders 0-3: loudness, 4-6: vinyl (amount, mono bass, warmth); checkboxes 0-3: loudness, 4: vinyl,
-// 5: hold treble above 12.5 kHz (loudness)
-constexpr int NTB = 7, NCHK = 6;
+// 5: hold treble above 12.5 kHz (loudness), 6: follow Windows volume
+constexpr int NTB = 7, NCHK = 7;
 static HWND g_main, g_tb[NTB], g_lbl[NTB], g_chk[NCHK], g_list, g_status;
 static RECT GRAPH = {10, 10, 690, 215};
 static double g_s = 1.0;
@@ -616,6 +619,30 @@ static bool g_ready = false;
 static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
                                      L"Vinyl amount (%)", L"Mono bass below (Hz)", L"Warmth (%)"};
 static std::vector<Endpoint> g_eps;
+
+// Follow Windows volume: the default output's master volume in dB (0 = full; nothing if unknown).
+// The driver reads its own device's volume itself; this is for the label and the graph only.
+static bool g_volOk = false;
+static float g_volDb = 0;
+static bool ReadDefaultVolume() {
+    IMMDeviceEnumerator* e = nullptr;
+    IMMDevice* d = nullptr;
+    IAudioEndpointVolume* v = nullptr;
+    float db = 0;
+    bool ok = SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&e)) &&
+              SUCCEEDED(e->GetDefaultAudioEndpoint(eRender, eConsole, &d)) &&
+              SUCCEEDED(d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&v)) &&
+              SUCCEEDED(v->GetMasterVolumeLevel(&db));
+    if (v) v->Release();
+    if (d) d->Release();
+    if (e) e->Release();
+    db = std::min(0.0f, std::max(-96.0f, db));
+    const bool changed = ok != g_volOk || (ok && std::fabs(db - g_volDb) >= 0.1f);
+    g_volOk = ok;
+    g_volDb = ok ? db : 0;
+    return changed;
+}
+static bool Following() { return g_chk[6] && SendMessageW(g_chk[6], BM_GETCHECK, 0, 0) == BST_CHECKED; }
 
 static iso226::Params CurrentParams() {
     iso226::Params p;
@@ -649,13 +676,16 @@ static void PushSettings(bool save = true) {
         wchar_t t[96];
         const int pos = (int)SendMessageW(g_tb[i], TBM_GETPOS, 0, 0);
         if (i == 5 && pos < 40) wsprintfW(t, L"%s: off", LABELS[i]);
-        else wsprintfW(t, L"%s: %d", LABELS[i], pos);
+        else if (i == 0 && Following() && g_volOk) {
+            const int now = std::max(0, (int)std::lround(pos + g_volDb));
+            wsprintfW(t, L"Listening level at full volume: %d (now %d)", pos, now);
+        } else wsprintfW(t, L"%s: %d", LABELS[i], pos);
         SetWindowTextW(g_lbl[i], t);
         EnableWindow(g_tb[i], i < 4 || v.enabled);
         EnableWindow(g_lbl[i], i < 4 || v.enabled);
     }
-    int vals[12] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel,
-                    v.enabled, v.amount, v.monoHz, v.warmth, p.holdTreble};
+    int vals[13] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel,
+                    v.enabled, v.amount, v.monoHz, v.warmth, p.holdTreble, Following() ? 1 : 0};
     if (save && !SetDwAll(vals)) {
         // settings key not yet open to users (portable exe, or a version before the installer did it):
         // one UAC prompt, once, then never again
@@ -705,6 +735,7 @@ static void DrawGraph(HDC dc) {
     SetBkMode(m, TRANSPARENT);
 
     iso226::Params p = CurrentParams();
+    if (Following() && g_volOk) p.listen = std::max(0, (int)std::lround(p.listen + g_volDb));   // what the driver uses now
     double t[iso226::NB];
     iso226::targetGains(p, t);
     double lo = 0, hi = 0;
@@ -882,7 +913,7 @@ static void Layout(HWND h) {
     const int W = c.right, H = c.bottom;
     const int m = (int)(10 * g_s), rowH = (int)(32 * g_s), chkH = (int)(22 * g_s), btnH = (int)(28 * g_s), stH = (int)(22 * g_s);
     const int lblH = (int)(20 * g_s);
-    int avail = H - (NTB * rowH + 4 * chkH + btnH + stH) - 9 * m;
+    int avail = H - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
     int y = m;
@@ -901,7 +932,8 @@ static void Layout(HWND h) {
     SetWindowPos(g_chk[2], nullptr, x3, y, std::max(W - x3 - m, (int)(200 * g_s)), chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[3], nullptr, x1, y + chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[5], nullptr, x1, y + 2 * chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
-    y += 3 * chkH + m / 4 + m;
+    SetWindowPos(g_chk[6], nullptr, x1, y + 3 * chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    y += 4 * chkH + m / 4 + m;
     SetWindowPos(g_chk[4], nullptr, x1, y, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
     y += chkH;
     for (int i = 4; i < NTB; ++i) {
@@ -966,6 +998,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_chk[5] = CreateWindowExW(0, L"BUTTON", L"Hold the treble boost above 12.5 kHz (ISO 226 has no data there; off = fade to flat)",
                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 428, 600, 20, h, (HMENU)ID_HOLD, nullptr, nullptr);
         SendMessageW(g_chk[5], BM_SETCHECK, GetDw(SETTINGS, L"HoldTreble", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
+        g_chk[6] = CreateWindowExW(0, L"BUTTON", L"Follow Windows volume (set Listening level for full volume; turning Windows down adds more loudness)",
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 450, 600, 20, h, (HMENU)ID_FOLLOW, nullptr, nullptr);
+        SendMessageW(g_chk[6], BM_SETCHECK, GetDw(SETTINGS, L"FollowVolume", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
+        ReadDefaultVolume();
+        SetTimer(h, 1, 300, nullptr);   // follows the volume in the label and the graph
         for (int i = 0; i < NCHK; ++i) SendMessageW(g_chk[i], WM_SETFONT, (WPARAM)font, TRUE);
 
         g_list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 10, 390, 680, 100, h, (HMENU)ID_LIST, nullptr, nullptr);
@@ -997,6 +1034,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE:
         if (w != SIZE_MINIMIZED) Layout(h);
         return 0;
+    case WM_TIMER:
+        if (w == 1 && Following() && ReadDefaultVolume()) PushSettings(false);   // redraw only; the driver follows by itself
+        return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mi = (MINMAXINFO*)l;
         RECT r = {0, 0, (int)(680 * g_s), (int)(720 * g_s)};
@@ -1010,7 +1050,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
-        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_HOLD: PushSettings(); break;
+        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_HOLD: case ID_FOLLOW: PushSettings(); break;
         case ID_ATTACH: DoAttach(); break;
         case ID_REFRESH: RefreshList(); break;
         case ID_UNINSTALL: DoUninstall(); break;
@@ -1098,6 +1138,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     }
     INITCOMMONCONTROLSEX ic = {sizeof(ic), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&ic);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // reading the Windows volume (Follow Windows volume)
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProc;

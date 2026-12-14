@@ -10,7 +10,7 @@ Unicode true
 !include "x64.nsh"
 
 !ifndef VERSION
-  !define VERSION "18"
+  !define VERSION "19"
 !endif
 !define APPNAME "ISO 226 Loudness Compensation"
 !define EXE "ISO226Loudness.exe"

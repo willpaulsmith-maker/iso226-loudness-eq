@@ -49,6 +49,7 @@ struct Coeffs {
     double pre = 1.0;  // linear preamp (headroom for boosts)
     int n = 0;         // number of active biquads
     int softclip = 0;  // keepLevel is on (no preamp); the APO's Limiter catches the peaks
+    double limThr = 0.891;  // the Limiter's ceiling: -1 dBFS, raised when Windows turns the volume down after us
     Biquad bq[MAXB];
 };
 
@@ -267,6 +268,7 @@ struct Limiter {
     static constexpr double HOLD_S = 0.030;
     static constexpr double RELEASE_S = 0.250;
     double env = 0, rel = 0;
+    double thr = T;   // the ceiling; above T when a software volume after us leaves headroom (follow volume)
     int hold = 0, holdN = 0;
 
     void init(double fs) {
@@ -281,19 +283,20 @@ struct Limiter {
     void frame(double* f, unsigned ch) {
         double pk = 0;
         for (unsigned c = 0; c < ch; ++c) pk = std::max(pk, std::fabs(f[c]));
-        if (pk > T && pk >= env) {
+        if (env > 0 && env <= thr) env = 0;   // the ceiling went up past the envelope: unity gain
+        if (pk > thr && pk >= env) {
             env = pk;
             hold = holdN;
         } else if (env > 0) {
             if (hold > 0) --hold;
             else {
                 env *= rel;
-                if (env <= T) env = 0;   // back to unity gain
+                if (env <= thr) env = 0;   // back to unity gain
             }
-            if (pk > T && pk > env) { env = pk; hold = holdN; }
+            if (pk > thr && pk > env) { env = pk; hold = holdN; }
         }
         if (env > 0) {
-            const double g = T / env;
+            const double g = thr / env;
             for (unsigned c = 0; c < ch; ++c) f[c] *= g;
         }
     }

@@ -138,7 +138,7 @@ s.append(note("Replaces effects",
 # ---------------------------------------------------------------- window reference
 s.append(P("3. The window", h1))
 s.append(P("The window can be resized and maximised. The curve at the top shows the gain being applied from 20 Hz to 20 kHz "
-           "(the red line; it turns grey when the filter is switched off). Below it are four sliders, four tick-boxes, the "
+           "(the red line; it turns grey when the filter is switched off). Below it are four sliders, the tick-boxes, the "
            "device list and four buttons."))
 s.append(P("Sliders", h2))
 s.append(table([
@@ -154,7 +154,8 @@ s.append(table([
     ["Enabled", "Switches the filter on and off without uninstalling. Handy for A/B comparison."],
     ["Extrapolate beyond ISO 226 range (20-90 phon)", "ISO 226 only defines contours from 20 to 90 phon. With this ticked (default) the formula is extended to cover the whole 10-120 dB slider range. Untick to clamp the levels to the standard's range."],
     ["Legacy slot (try if no effect)", "Used at attach time only. Writes the effect into the older pre-Windows-10 slot. Try it only if attaching normally has no audible effect."],
-    ["Keep overall level (no headroom cut; peaks are limited)", "Ticked by default. The filter does not lower the overall volume to make room for the boosts, so 1 kHz stays where it was. A limiter catches only the peaks that the boost would push past full scale: it turns all channels down together, smoothly, to -1 dBFS and lets the level come back over a quarter of a second, so loud bass is not clipped. Untick to restore the safer behaviour: the volume is reduced by the size of the largest boost."]],
+    ["Keep overall level (no headroom cut; peaks are limited)", "Ticked by default. The filter does not lower the overall volume to make room for the boosts, so 1 kHz stays where it was. A limiter catches only the peaks that the boost would push past full scale: it turns all channels down together, smoothly, to -1 dBFS and lets the level come back over a quarter of a second, so loud bass is not clipped. Untick to restore the safer behaviour: the volume is reduced by the size of the largest boost."],
+    ["Follow Windows volume", "Off by default. When ticked, the Listening level slider means the level at <b>full</b> Windows volume, and the filter follows the Windows volume from there: turn Windows down 10 dB and it corrects as if you were listening 10 dB quieter, with more bass and treble, like the loudness control on a hi-fi amplifier. The slider's label then also shows the level in use now, and the graph follows the volume. When Windows does the volume in software (most HDMI and USB outputs), turning down also gives the limiter room, so it stops trimming peaks that the lower volume would never let reach full scale. It follows only the main Windows volume, not an app's own volume slider, the Volume Mixer, or the volume on your amplifier or TV."]],
     [52 * mm, W - 52 * mm]))
 s.append(P("Device list and buttons", h2))
 s.append(table([
@@ -176,7 +177,11 @@ s.append(bullets([
     "Play typical music at the volume you normally use.",
     "Hold a phone sound-level meter app (or a proper SPL meter) at your listening position and note the average reading, ignoring brief peaks.",
     "Set the Listening level slider to that figure. Do the same for headphones if you have a way to measure them; otherwise judge by ear.",
-    "When you turn the volume down later, move the slider down with it. Turn up, and move it up."]))
+    "When you turn the volume down later, move the slider down with it. Turn up, and move it up.",
+    "Or let it follow the volume for you: turn Windows up to full (100), set the amplifier so that is a normal loud level, measure as above, set the slider to that figure and tick <b>Follow Windows volume</b>. From then on, use the Windows volume and the filter keeps up by itself."]))
+s.append(P("Why it needs telling: the filter works on the sound before Windows applies its volume, and the amplifier's volume comes "
+           "later still, so it cannot hear how loud the music ends up. Follow Windows volume covers the Windows part; if you "
+           "control the volume on the amplifier, keep setting the slider by hand."))
 s.append(P("As a rough guide: 40-50 dB is quiet background listening, 60-70 dB is relaxed listening, 80-85 dB is loud, near cinema reference."))
 s.append(P("Typical starting settings", h2))
 s.append(table([

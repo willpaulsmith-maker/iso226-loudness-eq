@@ -11,12 +11,16 @@
 #include <windows.h>
 #include <unknwn.h>
 #include <audioenginebaseapo.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <propsys.h>
 
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <string>
 #include <vector>
 
 #include "iso226_dsp.h"
@@ -27,6 +31,17 @@ static const CLSID CLSID_ISO226APO =
     {0x48a686e6, 0x241a, 0x428d, {0xb4, 0xb5, 0x67, 0x75, 0x87, 0xfb, 0xa0, 0xa1}};
 #define CLSID_STR L"{48A686E6-241A-428D-B4B5-677587FBA0A1}"
 #define SETTINGS_KEY L"SOFTWARE\\ISO226APO"
+
+// What Windows passes to IAudioProcessingObject::Initialize for a system effect: the SDK's
+// APOInitSystemEffects (APOInitSystemEffects2 starts the same way).
+struct InitSystemEffects {
+    UINT32 cbSize;
+    CLSID clsid;
+    IPropertyStore* pAPOEndpointProperties;
+    IPropertyStore* pAPOSystemEffectsProperties;
+    void* pReserved;
+    IMMDeviceCollection* pDeviceCollection;
+};
 
 // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (defined here to avoid pulling in ksmedia.h)
 static const GUID kSubtypeFloat =
@@ -184,8 +199,30 @@ public:
         *ppRegProps = p;
         return S_OK;
     }
-    STDMETHODIMP Initialize(UINT32 cb, BYTE*) override {
+    STDMETHODIMP Initialize(UINT32 cb, BYTE* data) override {
         Log("Initialize cbData=%u", cb);
+        // which endpoint this instance runs on (for Follow Windows volume): the last device of the
+        // collection Windows passes in is the endpoint; else its GUID property gives the id
+        if (data && cb >= sizeof(InitSystemEffects) && !m_thread) {   // before the worker exists (it reads m_endpoint)
+            const InitSystemEffects* init = reinterpret_cast<const InitSystemEffects*>(data);
+            UINT n = 0;
+            IMMDevice* d = nullptr;
+            LPWSTR id = nullptr;
+            if (init->pDeviceCollection && SUCCEEDED(init->pDeviceCollection->GetCount(&n)) && n &&
+                SUCCEEDED(init->pDeviceCollection->Item(n - 1, &d)) && SUCCEEDED(d->GetId(&id))) {
+                m_endpoint = id;
+            } else if (init->pAPOEndpointProperties) {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                static const PROPERTYKEY kGuid = {{0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 4};
+                if (SUCCEEDED(init->pAPOEndpointProperties->GetValue(kGuid, &v)) && v.vt == VT_LPWSTR && v.pwszVal)
+                    m_endpoint = std::wstring(L"{0.0.0.00000000}.") + v.pwszVal;   // render endpoints
+                PropVariantClear(&v);
+            }
+            if (id) CoTaskMemFree(id);
+            if (d) d->Release();
+            Log("endpoint %ls", m_endpoint.empty() ? L"(unknown)" : m_endpoint.c_str());
+        }
         if (!m_thread) {
             m_thread = CreateThread(nullptr, 0, &ISO226APO::WorkerThunk, this, 0, nullptr);
         }
@@ -335,6 +372,7 @@ private:
         }
         const UINT32 ch = m_ch;
         double* f = m_frame.data();
+        m_lim.thr = m_local.limThr;
         for (UINT32 i = 0; i < frames; ++i) {
             for (UINT32 c = 0; c < ch; ++c) f[c] = (double)buf[i * ch + c];
             if (vin) m_vin.frame(m_localV, f);   // vinyl stage first, then the loudness filters
@@ -368,7 +406,47 @@ private:
         return 0;
     }
 
+    // ---- Follow Windows volume: the endpoint's master volume, polled on the worker thread ----
+    // The filter runs before Windows' volume (a stream effect), so it can't hear the level; with
+    // FollowVolume on, the Listening level slider means "at full Windows volume" and the volume's
+    // dB (0 at full, negative below) is added to it. With a software volume (no volume control in
+    // the device), turning down also leaves headroom after the filter, so the limiter's ceiling
+    // rises by the same amount (the Windows mix clips only after the volume).
+    bool PollVolume() {   // true when the volume changed enough to redesign
+        if (!m_vol) {
+            if (m_endpoint.empty() || GetTickCount() - m_volTried < 5000) return false;
+            m_volTried = GetTickCount();
+            IMMDeviceEnumerator* e = nullptr;
+            IMMDevice* d = nullptr;
+            if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&e)) &&
+                SUCCEEDED(e->GetDevice(m_endpoint.c_str(), &d)) &&
+                SUCCEEDED(d->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&m_vol))) {
+                DWORD hw = 0;
+                m_vol->QueryHardwareSupport(&hw);
+                m_volSoftware = !(hw & ENDPOINT_HARDWARE_SUPPORT_VOLUME);
+                Log("follow volume: watching the endpoint volume (%s)", m_volSoftware ? "software" : "hardware");
+            } else {
+                Log("follow volume: no endpoint volume yet");
+            }
+            if (d) d->Release();
+            if (e) e->Release();
+            if (!m_vol) return false;
+        }
+        float db = 0;
+        if (FAILED(m_vol->GetMasterVolumeLevel(&db))) {   // endpoint gone or reset: reacquire later
+            m_vol->Release();
+            m_vol = nullptr;
+            return false;
+        }
+        if (db > 0) db = 0;
+        if (db < -96) db = -96;
+        if (std::fabs(db - m_volDb) < 0.1) return false;
+        m_volDb = db;
+        return true;
+    }
+
     void Worker() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         HKEY key = nullptr;
         bool armed = false;
         HANDLE waits[3] = {m_stop, m_reg, m_wake};
@@ -381,12 +459,16 @@ private:
             if (key && !armed)
                 armed = RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, m_reg,
                                                 TRUE) == ERROR_SUCCESS;
-            DWORD r = WaitForMultipleObjects(3, waits, FALSE, key ? INFINITE : 2000);
+            // with Follow Windows volume on, look at the volume 5 times a second
+            DWORD r = WaitForMultipleObjects(3, waits, FALSE, m_follow ? 200 : (key ? INFINITE : 2000));
             if (r == WAIT_OBJECT_0) break;                    // stop
             if (r == WAIT_OBJECT_0 + 1) armed = false;        // registry changed
             if (r != WAIT_TIMEOUT) Redesign(key);
+            else if (m_follow && PollVolume()) Redesign(key);
         }
         if (key) RegCloseKey(key);
+        if (m_vol) { m_vol->Release(); m_vol = nullptr; }
+        CoUninitialize();
     }
 
     void Redesign(HKEY key) {
@@ -399,6 +481,15 @@ private:
         p.extrapolate = (int)ReadDword(key, L"Extrapolate", 1);
         p.keepLevel = (int)ReadDword(key, L"KeepLevel", 1);
         p.holdTreble = (int)ReadDword(key, L"HoldTreble", 0) ? 1 : 0;
+        m_follow = ReadDword(key, L"FollowVolume", 0) != 0;
+        double thr = iso226::Limiter::T;
+        if (m_follow) {
+            if (!m_vol) PollVolume();
+            if (m_vol) {
+                p.listen = (int)std::lround(p.listen + m_volDb);   // the slider is the level at full volume
+                if (m_volSoftware) thr = std::min(thr * std::pow(10.0, -m_volDb / 20.0), 100.0);
+            }
+        }
         p.listen = std::min(std::max(p.listen, 0), 140);
         p.ref = std::min(std::max(p.ref, 0), 140);
         p.strength = std::min(std::max(p.strength, 0), 100);
@@ -408,6 +499,8 @@ private:
         if (fs <= 0) fs = 48000.0;
         iso226::Coeffs c;
         iso226::design(p, fs, c);
+        c.limThr = thr;
+        if (m_follow && m_vol) Log("follow volume: %.1f dB -> listening %d dB, limiter %.2f", m_volDb, p.listen, thr);
 
         vinyl::Params vp;
         vp.enabled = (int)ReadDword(key, L"VinylEnabled", 0);
@@ -429,6 +522,12 @@ private:
     HANDLE m_stop = nullptr, m_wake = nullptr, m_reg = nullptr, m_thread = nullptr;
 
     std::atomic<double> m_fs{48000.0};
+    std::wstring m_endpoint;                 // set in Initialize, then read by the worker only
+    IAudioEndpointVolume* m_vol = nullptr;   // worker thread only
+    bool m_volSoftware = true;               // worker thread only
+    float m_volDb = 0;                       // worker thread only
+    DWORD m_volTried = 0;                    // worker thread only
+    bool m_follow = false;                   // worker thread only
     UINT32 m_ch = 0;
     bool m_locked = false;
     std::atomic<bool> m_resetState{false};
