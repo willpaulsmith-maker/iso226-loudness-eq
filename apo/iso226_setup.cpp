@@ -606,7 +606,7 @@ enum {
     ID_LISTEN = 201, ID_REF, ID_STRENGTH, ID_LIMIT, ID_VAMOUNT, ID_VMONO, ID_VWARMTH, ID_VNOISE, ID_VWOW,
     ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL, ID_HOLD, ID_FOLLOW,
     ID_LIST = 220, ID_ATTACH = 230, ID_REFRESH, ID_UNINSTALL, ID_LOG, ID_STATUS = 240,
-    ID_TAB = 250, ID_ABOUT,
+    ID_TAB = 250, ID_ABOUT, ID_MANUAL,
     ID_LBL = 300
 };
 // sliders 0-3: loudness, 4-6: vinyl (amount, mono bass, warmth); checkboxes 0-3: loudness, 4: vinyl,
@@ -620,8 +620,21 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"25"
-static HWND g_tab, g_about;
+#define APP_VERSION L"26"
+static HWND g_tab, g_about, g_manual;
+
+// The user manual: the copy the installer puts beside the program, else the one on GitHub.
+static void OpenManual(HWND h) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring pdf = exe;
+    pdf = pdf.substr(0, pdf.find_last_of(L'\\') + 1) + L"ISO226_Loudness_User_Manual.pdf";
+    if (GetFileAttributesW(pdf.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        (INT_PTR)ShellExecuteW(h, L"open", pdf.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32)
+        return;
+    ShellExecuteW(h, L"open", L"https://github.com/willpaulsmith-maker/iso226-loudness-eq/blob/main/docs/ISO226_Loudness_User_Manual.pdf",
+                  nullptr, nullptr, SW_SHOWNORMAL);
+}
 static int g_page = 0;   // 0 = Settings, 1 = About
 static const wchar_t* ABOUT_TEXT = L"ISO 226 Loudness Compensation\r\n\r\nVersion " APP_VERSION;
 
@@ -635,6 +648,7 @@ static void ShowPage(int page) {
     ShowWindow(g_list, sw);
     ShowWindow(g_status, sw);
     ShowWindow(g_about, page == 1 ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_manual, page == 1 ? SW_SHOW : SW_HIDE);
     InvalidateRect(g_main, nullptr, TRUE);
 }
 static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
@@ -941,6 +955,7 @@ static void Layout(HWND h) {
     const int tabH = (int)(26 * g_s);
     SetWindowPos(g_tab, nullptr, 0, 0, W, tabH, SWP_NOZORDER);
     SetWindowPos(g_about, nullptr, 2 * m, tabH + 2 * m, W - 4 * m, (int)(80 * g_s), SWP_NOZORDER);
+    SetWindowPos(g_manual, nullptr, 2 * m, tabH + 2 * m + (int)(80 * g_s) + m, (int)(180 * g_s), btnH, SWP_NOZORDER);
     int avail = H - tabH - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
@@ -1072,6 +1087,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         g_about = CreateWindowExW(0, L"STATIC", ABOUT_TEXT, WS_CHILD, 20, 50, 660, 80, h, (HMENU)ID_ABOUT, nullptr, nullptr);
         SendMessageW(g_about, WM_SETFONT, (WPARAM)font, TRUE);
+        g_manual = CreateWindowExW(0, L"BUTTON", L"Open the user manual", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+                                   20, 140, 180, 28, h, (HMENU)ID_MANUAL, nullptr, nullptr);
+        SendMessageW(g_manual, WM_SETFONT, (WPARAM)font, TRUE);
         g_ready = true;
         Layout(h);
         RefreshList();
@@ -1099,6 +1117,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         switch (LOWORD(w)) {
         case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_FOLLOW: PushSettings(); break;
         case ID_HOLD: if (HIWORD(w) == CBN_SELCHANGE) PushSettings(); break;
+        case ID_MANUAL: OpenManual(h); break;
         case ID_ATTACH: DoAttach(); break;
         case ID_REFRESH: RefreshList(); break;
         case ID_UNINSTALL: DoUninstall(); break;
