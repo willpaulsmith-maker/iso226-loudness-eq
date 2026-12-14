@@ -619,7 +619,7 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"20"
+#define APP_VERSION L"21"
 static HWND g_tab, g_about;
 static int g_page = 0;   // 0 = Settings, 1 = About
 static const wchar_t* ABOUT_TEXT = L"ISO 226 Loudness Compensation\r\n\r\nVersion " APP_VERSION;
@@ -673,7 +673,7 @@ static iso226::Params CurrentParams() {
     p.enabled = SendMessageW(g_chk[0], BM_GETCHECK, 0, 0) == BST_CHECKED;
     p.extrapolate = SendMessageW(g_chk[1], BM_GETCHECK, 0, 0) == BST_CHECKED;
     p.keepLevel = SendMessageW(g_chk[3], BM_GETCHECK, 0, 0) == BST_CHECKED;
-    p.holdTreble = SendMessageW(g_chk[5], BM_GETCHECK, 0, 0) == BST_CHECKED;
+    p.holdTreble = std::max(0, (int)SendMessageW(g_chk[5], CB_GETCURSEL, 0, 0));   // 0 fade, 1 hold, 2 slope
     return p;
 }
 
@@ -955,7 +955,8 @@ static void Layout(HWND h) {
     SetWindowPos(g_chk[1], nullptr, x2, y, w2, chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[2], nullptr, x3, y, std::max(W - x3 - m, (int)(200 * g_s)), chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[3], nullptr, x1, y + chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
-    SetWindowPos(g_chk[5], nullptr, x1, y + 2 * chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    // (a drop-down list: the height given here is that of the open list)
+    SetWindowPos(g_chk[5], nullptr, x1, y + 2 * chkH + m / 4, std::min(std::max(W - 2 * m, 100), (int)(560 * g_s)), 6 * chkH, SWP_NOZORDER);
     SetWindowPos(g_chk[6], nullptr, x1, y + 3 * chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
     y += 4 * chkH + m / 4 + m;
     SetWindowPos(g_chk[4], nullptr, x1, y, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
@@ -1019,9 +1020,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_chk[4] = CreateWindowExW(0, L"BUTTON", L"Vinyl feel (mono bass, rumble filter, softer top, narrower stereo, 2nd-harmonic warmth)",
                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 406, 600, 20, h, (HMENU)ID_VINYL, nullptr, nullptr);
         SendMessageW(g_chk[4], BM_SETCHECK, GetDw(SETTINGS, L"VinylEnabled", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
-        g_chk[5] = CreateWindowExW(0, L"BUTTON", L"Hold the treble boost above 12.5 kHz (ISO 226 has no data there; off = fade to flat)",
-                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 428, 600, 20, h, (HMENU)ID_HOLD, nullptr, nullptr);
-        SendMessageW(g_chk[5], BM_SETCHECK, GetDw(SETTINGS, L"HoldTreble", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
+        // above 12.5 kHz, where ISO 226 has no data (registry HoldTreble: 0, 1, 2)
+        g_chk[5] = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                                   10, 428, 560, 140, h, (HMENU)ID_HOLD, nullptr, nullptr);
+        SendMessageW(g_chk[5], CB_ADDSTRING, 0, (LPARAM)L"Above 12.5 kHz: fade the treble boost to flat (ISO 226 has no data there)");
+        SendMessageW(g_chk[5], CB_ADDSTRING, 0, (LPARAM)L"Above 12.5 kHz: hold the 12.5 kHz boost up to 20 kHz");
+        SendMessageW(g_chk[5], CB_ADDSTRING, 0, (LPARAM)L"Above 12.5 kHz: continue the slope, up to the bass boost");
+        SendMessageW(g_chk[5], CB_SETCURSEL, std::min<DWORD>(GetDw(SETTINGS, L"HoldTreble", 0), 2), 0);
         g_chk[6] = CreateWindowExW(0, L"BUTTON", L"Follow Windows volume (set Listening level for full volume; turning Windows down adds more loudness)",
                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 450, 600, 20, h, (HMENU)ID_FOLLOW, nullptr, nullptr);
         SendMessageW(g_chk[6], BM_SETCHECK, GetDw(SETTINGS, L"FollowVolume", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1086,7 +1091,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
-        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_HOLD: case ID_FOLLOW: PushSettings(); break;
+        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_FOLLOW: PushSettings(); break;
+        case ID_HOLD: if (HIWORD(w) == CBN_SELCHANGE) PushSettings(); break;
         case ID_ATTACH: DoAttach(); break;
         case ID_REFRESH: RefreshList(); break;
         case ID_UNINSTALL: DoUninstall(); break;

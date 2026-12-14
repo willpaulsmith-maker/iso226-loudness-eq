@@ -480,7 +480,7 @@ private:
         p.enabled = (int)ReadDword(key, L"Enabled", 1);
         p.extrapolate = (int)ReadDword(key, L"Extrapolate", 1);
         p.keepLevel = (int)ReadDword(key, L"KeepLevel", 1);
-        p.holdTreble = (int)ReadDword(key, L"HoldTreble", 0) ? 1 : 0;
+        p.holdTreble = (int)std::min<DWORD>(ReadDword(key, L"HoldTreble", 0), 2);   // 0 fade, 1 hold, 2 slope
         m_follow = ReadDword(key, L"FollowVolume", 0) != 0;
         double thr = iso226::Limiter::T;
         if (m_follow) {

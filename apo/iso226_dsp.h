@@ -34,16 +34,31 @@ struct Params {
     int enabled = 1;
     int extrapolate = 1; // evaluate formula outside 20..90 phon
     int keepLevel = 0;   // 1 = no headroom preamp (overall level unchanged); peaks go through the Limiter
-    int holdTreble = 0;  // 1 = hold the 12.5 kHz gain up to 20 kHz (v17; ISO 226 has no data above 12.5 kHz)
+    int holdTreble = 0;  // above 12.5 kHz, where ISO 226 has no data: 0 fade to flat, 1 hold the 12.5 kHz gain
+                         // up to 20 kHz (v17), 2 continue the 10 -> 12.5 kHz slope, never past the bass
+                         // boost (the 20 Hz gain) at the same level (v21)
 };
 
 struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
-// One band per table frequency, plus (holdTreble) one high shelf that carries the 12.5 kHz gain on up.
-constexpr int MAXB = NB + 1;
-constexpr double SHELF_HZ = 13500.0;
+// One band per table frequency, plus (holdTreble) high shelves that carry the treble on above 12.5 kHz:
+// one at 13.5 kHz to hold, a second at 17 kHz so the pair can follow a continued slope.
+constexpr int MAXB = NB + 2;
+constexpr double SHELF_HZ = 13500.0, SHELF2_HZ = 17000.0;
+
+// The target above 12.5 kHz at f: held, or the slope of the last ISO 226 step (10 -> 12.5 kHz, in dB
+// per octave) carried on, capped in size at the larger of the bass boost (t[0], the 20 Hz gain) and
+// the 12.5 kHz gain itself, and at the Max boost / cut limit.
+inline double trebleAbove(const Params& p, const double* t, double f) {
+    const double t12 = t[NB - 1];
+    if (p.holdTreble != 2) return t12;
+    const double slope = (t12 - t[NB - 2]) / std::log2(FREQ[NB - 1] / FREQ[NB - 2]);
+    const double v = t12 + slope * std::log2(f / FREQ[NB - 1]);
+    const double cap = std::min(std::max(std::fabs(t[0]), std::fabs(t12)), (double)p.limit);
+    return std::min(cap, std::max(-cap, v));
+}
 
 struct Coeffs {
     double pre = 1.0;  // linear preamp (headroom for boosts)
@@ -134,11 +149,12 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     // holdTreble: a high shelf as one more band, fitted together with the rest (only if the 12.5 kHz band
     // exists and the shelf is well below Nyquist)
     const bool shelf = p.holdTreble && m == NB && SHELF_HZ < 0.4 * fs;
+    const bool shelf2 = shelf && p.holdTreble == 2 && SHELF2_HZ < 0.4 * fs;   // the slope needs two
     const int mt = m;   // table bands
     auto band = [&](int j, double dB) {
-        return j < mt ? peaking(FREQ[idx[j]], fs, dB, BAND_Q) : highshelf(SHELF_HZ, fs, dB);
+        return j < mt ? peaking(FREQ[idx[j]], fs, dB, BAND_Q) : highshelf(j == mt ? SHELF_HZ : SHELF2_HZ, fs, dB);
     };
-    const int mb = m + (shelf ? 1 : 0);
+    const int mb = m + (shelf ? 1 : 0) + (shelf2 ? 1 : 0);
 
     // the grid and the target on it
     double wg[NGX], tg[NGX];
@@ -157,7 +173,7 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
             const double f = FREQ[NB - 1] * std::pow(2.0, k / 12.0);
             if (f > 20000.0 || f >= 0.45 * fs) break;
             wg[ng] = 2.0 * PI * f / fs;
-            tg[ng] = t[NB - 1];
+            tg[ng] = trebleAbove(p, t, f);
             ++ng;
         }
 
