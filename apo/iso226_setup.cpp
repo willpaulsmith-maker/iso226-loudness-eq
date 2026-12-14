@@ -620,7 +620,7 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"24"
+#define APP_VERSION L"25"
 static HWND g_tab, g_about;
 static int g_page = 0;   // 0 = Settings, 1 = About
 static const wchar_t* ABOUT_TEXT = L"ISO 226 Loudness Compensation\r\n\r\nVersion " APP_VERSION;

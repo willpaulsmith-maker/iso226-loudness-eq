@@ -11,8 +11,9 @@
 //   4. Cartridge crosstalk: S scaled to 0.9 (about -26 dB separation) and a further -2 dB shelf on
 //      S above 6 kHz (separation gets worse with frequency). Both scale with Amount.
 //   5. Tone (all channels except LFE): +1 dB bell at 200 Hz (Q 0.7), -1 dB bell at 3.2 kHz (Q 1),
-//      gains per 100 % of Amount, and a high shelf at 10 kHz of -2.5 dB at 300 % Amount (v24; it
-//      was -2.5 dB per 100 % before, so the top end never gets cut more than at the old full setting).
+//      a high shelf at 10 kHz. The 200 Hz bell is +1 dB per 100 % of Amount; the shelf reaches -2.5 dB
+//      and the 3.2 kHz bell -1 dB only at 300 % (v24, v25: their old full values), and the 3.2 kHz bell
+//      is made shallower if it would sink below the curve's lowest point at 6-7 kHz (v25).
 //   6. Wow and flutter (v23, off by default): every channel through one modulated delay (Hermite
 //      interpolation): wow at 0.55 Hz with a slower 0.31 Hz partner, flutter at 6.3 Hz; at 100 % about
 //      0.25 % peak speed change plus 0.04 % flutter. Adds a fixed delay of about 2 ms while it is on.
@@ -88,6 +89,14 @@ inline Biquad bandpass(double f, double fs, double Q) {   // RBJ, 0 dB peak
     return q;
 }
 
+// Response (dB) of the tone biquads alone at f.
+inline double responseDbTone(const Coeffs& c, double fs, double f) {
+    const double w = 2 * PI * f / fs;
+    double r = 0;
+    for (const Biquad& q : c.tone) r += iso226::magDb(q, w);
+    return r;
+}
+
 inline void clampParams(Params& p) {
     p.amount = std::min(std::max(p.amount, 0), 300);
     p.monoHz = std::min(std::max(p.monoHz, 0), 300);
@@ -113,9 +122,31 @@ inline void design(Params p, double fs, Coeffs& c) {
     c.sideShelf = highshelf(6000.0, fs, -2.0 * amt);
     c.sideGain = 1.0 - 0.1 * amt;
     c.tone[0] = iso226::peaking(200.0, fs, 1.0 * amt, 0.7);
-    c.tone[1] = iso226::peaking(3200.0, fs, -1.0 * amt, 1.0);
+    // (the mid dip is set below, after the shelf: it depends on it)
     // the top-end cut is capped at its v16-v23 full value: -2.5 dB at 300 % (v24; -0.83 dB at 100 %)
     c.tone[2] = highshelf(10000.0, fs, -2.5 * p.amount / 300.0);
+    // The mid dip at 3.2 kHz: like the top-end cut, its old full -1 dB only at 300 % (v25), and never
+    // deeper than the curve gets at 6-7 kHz, so the mids never sit below the treble roll-off that
+    // follows them: if the lowest point from 1 to 6 kHz would be under the lowest from 6 to 7 kHz, the
+    // dip is made shallower (bisection) until they meet.
+    {
+        auto lowest = [&](double f0, double f1, double step) {
+            double m = 1e9;
+            for (double f = f0; f <= f1; f *= step) m = std::min(m, responseDbTone(c, fs, f));
+            return m;
+        };
+        double gm = -1.0 * p.amount / 300.0;
+        c.tone[1] = iso226::peaking(3200.0, fs, gm, 1.0);
+        if (gm < 0 && lowest(1000.0, 6000.0, 1.01) < lowest(6000.0, 7000.0, 1.002)) {
+            double lo = gm, hi = 0.0;   // lo: too deep, hi: shallow enough
+            for (int it = 0; it < 30; ++it) {
+                const double mid = 0.5 * (lo + hi);
+                c.tone[1] = iso226::peaking(3200.0, fs, mid, 1.0);
+                if (lowest(1000.0, 6000.0, 1.01) < lowest(6000.0, 7000.0, 1.002)) lo = mid; else hi = mid;
+            }
+            c.tone[1] = iso226::peaking(3200.0, fs, hi, 1.0);
+        }
+    }
 
     if (p.wow > 0) {
         const double w = p.wow / 100.0;
