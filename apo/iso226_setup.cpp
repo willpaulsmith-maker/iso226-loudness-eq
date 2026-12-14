@@ -605,6 +605,7 @@ enum {
     ID_LISTEN = 201, ID_REF, ID_STRENGTH, ID_LIMIT, ID_VAMOUNT, ID_VMONO, ID_VWARMTH,
     ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL, ID_HOLD, ID_FOLLOW,
     ID_LIST = 220, ID_ATTACH = 230, ID_REFRESH, ID_UNINSTALL, ID_LOG, ID_STATUS = 240,
+    ID_TAB = 250, ID_ABOUT,
     ID_LBL = 300
 };
 // sliders 0-3: loudness, 4-6: vinyl (amount, mono bass, warmth); checkboxes 0-3: loudness, 4: vinyl,
@@ -616,6 +617,25 @@ static double g_s = 1.0;
 static HFONT g_font;
 static HWND g_btn[4];
 static bool g_ready = false;
+
+// ------------------------------------------------------------------ About tab: name and version
+#define APP_VERSION L"20"
+static HWND g_tab, g_about;
+static int g_page = 0;   // 0 = Settings, 1 = About
+static const wchar_t* ABOUT_TEXT = L"ISO 226 Loudness Compensation\r\n\r\nVersion " APP_VERSION;
+
+static void ShowPage(int page) {
+    g_page = page;
+    const int sw = page == 0 ? SW_SHOW : SW_HIDE;
+    for (HWND w : g_tb) ShowWindow(w, sw);
+    for (HWND w : g_lbl) ShowWindow(w, sw);
+    for (HWND w : g_chk) ShowWindow(w, sw);
+    for (HWND w : g_btn) ShowWindow(w, sw);
+    ShowWindow(g_list, sw);
+    ShowWindow(g_status, sw);
+    ShowWindow(g_about, page == 1 ? SW_SHOW : SW_HIDE);
+    InvalidateRect(g_main, nullptr, TRUE);
+}
 static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
                                      L"Vinyl amount (%)", L"Mono bass below (Hz)", L"Warmth (%)"};
 static std::vector<Endpoint> g_eps;
@@ -913,10 +933,14 @@ static void Layout(HWND h) {
     const int W = c.right, H = c.bottom;
     const int m = (int)(10 * g_s), rowH = (int)(32 * g_s), chkH = (int)(22 * g_s), btnH = (int)(28 * g_s), stH = (int)(22 * g_s);
     const int lblH = (int)(20 * g_s);
-    int avail = H - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
+    // the tab strip across the top; both pages sit below it
+    const int tabH = (int)(26 * g_s);
+    SetWindowPos(g_tab, nullptr, 0, 0, W, tabH, SWP_NOZORDER);
+    SetWindowPos(g_about, nullptr, 2 * m, tabH + 2 * m, W - 4 * m, (int)(80 * g_s), SWP_NOZORDER);
+    int avail = H - tabH - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
-    int y = m;
+    int y = tabH + m;
     GRAPH = {m, y, W - m, y + graphH};
     y += graphH + m;
     const int lw = (int)(240 * g_s);
@@ -1025,6 +1049,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         g_status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 10, 532, 680, 20, h, (HMENU)ID_STATUS, nullptr, nullptr);
         SendMessageW(g_status, WM_SETFONT, (WPARAM)font, TRUE);
+        g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP, 0, 0, 700, 26, h, (HMENU)ID_TAB, nullptr, nullptr);
+        SendMessageW(g_tab, WM_SETFONT, (WPARAM)font, TRUE);
+        {
+            TCITEMW ti = {};
+            ti.mask = TCIF_TEXT;
+            ti.pszText = (LPWSTR)L"Settings";
+            TabCtrl_InsertItem(g_tab, 0, &ti);
+            ti.pszText = (LPWSTR)L"About";
+            TabCtrl_InsertItem(g_tab, 1, &ti);
+        }
+        g_about = CreateWindowExW(0, L"STATIC", ABOUT_TEXT, WS_CHILD, 20, 50, 660, 80, h, (HMENU)ID_ABOUT, nullptr, nullptr);
+        SendMessageW(g_about, WM_SETFONT, (WPARAM)font, TRUE);
         g_ready = true;
         Layout(h);
         RefreshList();
@@ -1064,10 +1100,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         }
         return 0;
+    case WM_NOTIFY: {
+        const NMHDR* nh = (const NMHDR*)l;
+        if (nh->hwndFrom == g_tab && nh->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(g_tab));
+        return 0;
+    }
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
-        DrawGraph(dc);
+        if (g_page == 0) DrawGraph(dc);
         EndPaint(h, &ps);
         return 0;
     }
@@ -1136,7 +1177,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         if (argv) LocalFree(argv);
         if (rc >= 0) return rc;
     }
-    INITCOMMONCONTROLSEX ic = {sizeof(ic), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES};
+    INITCOMMONCONTROLSEX ic = {sizeof(ic), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES};
     InitCommonControlsEx(&ic);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // reading the Windows volume (Follow Windows volume)
     WNDCLASSEXW wc = {};
