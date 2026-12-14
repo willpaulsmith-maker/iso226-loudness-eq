@@ -84,7 +84,7 @@ s = []
 
 # ---------------------------------------------------------------- cover / overview
 s += [Spacer(1, 18 * mm), P("ISO 226 Loudness Compensation", title),
-      P("User manual for ISO226Loudness.exe version 23 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
+      P("User manual for ISO226Loudness.exe version 24 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
 s.append(P("1. What it does", h1))
 s.append(P("Human hearing is not equally sensitive at all frequencies, and the difference grows as the volume drops. "
            "At low listening levels the ear loses bass and, to a lesser extent, extreme treble, so music sounds thin. "
@@ -166,7 +166,7 @@ s.append(P("Tick <b>Vinyl feel</b> to run the sound through a stage that imitate
            "subtle setting (a good record on a good turntable); go higher to make it obvious."))
 s.append(table([
     ["Slider", "Range", "What it does"],
-    ["Vinyl amount (%)", "0 - 300 (default 100)", "Tone and stereo width: a gentle lift around 200 Hz, a dip around 3.2 kHz, a softer top end above 10 kHz, and slightly narrower stereo (as a cartridge's crosstalk gives). At 300%: +3 dB at 200 Hz, -3 dB at 3.2 kHz, about -7 dB at 15 kHz."],
+    ["Vinyl amount (%)", "0 - 300 (default 100)", "Tone and stereo width: a gentle lift around 200 Hz, a dip around 3.2 kHz, a softer top end above 10 kHz, and slightly narrower stereo (as a cartridge's crosstalk gives). The lift and the dip are 1 dB per 100%, so +3 and -3 dB at 300%. The top-end cut is gentler: it reaches its full -2.5 dB only at 300% (about -0.8 dB at 100%), so the treble is never dulled by more than that."],
     ["Mono bass below (Hz)", "off, 40 - 300 (default 150)", "Bass below this frequency is made mono, as records are cut. Below 40 it is off."],
     ["Warmth (%)", "0 - 300 (default 30)", "Adds 2nd harmonic (and a little 3rd), more on louder passages, like a phono stage. On a loud tone: 2nd harmonic at -37 dB at 30%, -27 dB at 100%, -17 dB at 300%."],
     ["Surface noise (%)", "off, 1 - 100 (default off)", "Record surface noise: a quiet hiss, ticks and the odd louder pop. At 100%: hiss around -50 dBFS, several ticks a second, a pop every few seconds (a well-played record). Heard only while something is playing."],

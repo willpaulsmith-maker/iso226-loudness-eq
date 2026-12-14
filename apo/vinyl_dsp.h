@@ -11,7 +11,8 @@
 //   4. Cartridge crosstalk: S scaled to 0.9 (about -26 dB separation) and a further -2 dB shelf on
 //      S above 6 kHz (separation gets worse with frequency). Both scale with Amount.
 //   5. Tone (all channels except LFE): +1 dB bell at 200 Hz (Q 0.7), -1 dB bell at 3.2 kHz (Q 1),
-//      -2.5 dB high shelf at 10 kHz. Gains scale with Amount.
+//      gains per 100 % of Amount, and a high shelf at 10 kHz of -2.5 dB at 300 % Amount (v24; it
+//      was -2.5 dB per 100 % before, so the top end never gets cut more than at the old full setting).
 //   6. Wow and flutter (v23, off by default): every channel through one modulated delay (Hermite
 //      interpolation): wow at 0.55 Hz with a slower 0.31 Hz partner, flutter at 6.3 Hz; at 100 % about
 //      0.25 % peak speed change plus 0.04 % flutter. Adds a fixed delay of about 2 ms while it is on.
@@ -113,7 +114,8 @@ inline void design(Params p, double fs, Coeffs& c) {
     c.sideGain = 1.0 - 0.1 * amt;
     c.tone[0] = iso226::peaking(200.0, fs, 1.0 * amt, 0.7);
     c.tone[1] = iso226::peaking(3200.0, fs, -1.0 * amt, 1.0);
-    c.tone[2] = highshelf(10000.0, fs, -2.5 * amt);
+    // the top-end cut is capped at its v16-v23 full value: -2.5 dB at 300 % (v24; -0.83 dB at 100 %)
+    c.tone[2] = highshelf(10000.0, fs, -2.5 * p.amount / 300.0);
 
     if (p.wow > 0) {
         const double w = p.wow / 100.0;
