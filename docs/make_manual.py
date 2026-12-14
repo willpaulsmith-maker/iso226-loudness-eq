@@ -84,7 +84,7 @@ s = []
 
 # ---------------------------------------------------------------- cover / overview
 s += [Spacer(1, 18 * mm), P("ISO 226 Loudness Compensation", title),
-      P("User manual for ISO226Loudness.exe - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
+      P("User manual for ISO226Loudness.exe version 23 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
 s.append(P("1. What it does", h1))
 s.append(P("Human hearing is not equally sensitive at all frequencies, and the difference grows as the volume drops. "
            "At low listening levels the ear loses bass and, to a lesser extent, extreme treble, so music sounds thin. "
@@ -137,9 +137,11 @@ s.append(note("Replaces effects",
 
 # ---------------------------------------------------------------- window reference
 s.append(P("3. The window", h1))
-s.append(P("The window can be resized and maximised. The curve at the top shows the gain being applied from 20 Hz to 20 kHz "
-           "(the red line; it turns grey when the filter is switched off). Below it are four sliders, the tick-boxes, the "
-           "device list and four buttons."))
+s.append(P("The window can be resized and maximised. It has two tabs across the top: <b>Settings</b>, where everything below "
+           "is, and <b>About</b>, which shows the program's version number. On the Settings tab, the curve at the top shows the "
+           "gain being applied from 20 Hz to 20 kHz (the red line; it turns grey when the filter is switched off). Below it are "
+           "the four loudness sliders, the tick-boxes and the drop-down for the treble above 12.5 kHz, the Vinyl feel tick-box with "
+           "its five sliders, the device list and four buttons."))
 s.append(P("Sliders", h2))
 s.append(table([
     ["Control", "Range", "What it does"],
