@@ -4,7 +4,8 @@
 //   CLSID {48A686E6-241A-428D-B4B5-677587FBA0A1}
 //   Settings: HKLM\SOFTWARE\ISO226APO (DWORDs, live-reloaded)
 //     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate, KeepLevel, HoldTreble (v17)
-//     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters)
+//     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters),
+//     VinylNoisePct, VinylWowPct (v23)
 //
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -259,7 +260,7 @@ public:
         m_state.assign((size_t)m_ch * iso226::MAXB * 2, 0.0);
         m_frame.assign(m_ch ? m_ch : 1, 0.0);
         m_lim.init(fmt.fFramesPerSecond);
-        m_vin.init(m_ch, fmt.dwChannelMask);
+        m_vin.init(m_ch, fmt.dwChannelMask, fmt.fFramesPerSecond);   // (sizes the wow delay line: not on the audio thread)
         m_localV = vinyl::Coeffs();
         m_fs.store(fmt.fFramesPerSecond);
         m_localVer = 0;  // force pull of fresh coefficients
@@ -507,6 +508,8 @@ private:
         vp.amount = (int)ReadDword(key, L"VinylAmountPct", 100);
         vp.monoHz = (int)ReadDword(key, L"VinylMonoHz", 150);
         vp.warmth = (int)ReadDword(key, L"VinylWarmthPct", 30);
+        vp.noise = (int)ReadDword(key, L"VinylNoisePct", 0);
+        vp.wow = (int)ReadDword(key, L"VinylWowPct", 0);
         vinyl::Coeffs cv;
         vinyl::design(vp, fs, cv);
 

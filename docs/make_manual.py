@@ -158,6 +158,18 @@ s.append(table([
     ["Above 12.5 kHz (drop-down)", "ISO 226 has no data above 12.5 kHz, so you choose what the treble correction does there. <b>Fade to flat</b> (default): the boost tapers off to nothing by about 16 kHz. <b>Hold the 12.5 kHz boost</b>: keeps the 12.5 kHz gain level up to 20 kHz. <b>Continue the slope, up to the bass boost</b>: carries on the rise from 10 to 12.5 kHz at the same rate (in dB per octave), but never higher than the bass boost at the same listening level (the gain at 20 Hz), nor the Max boost / cut setting. When listening louder than the reference, the same applies to the cut. The graph shows the result."],
     ["Follow Windows volume", "Off by default. When ticked, the Listening level slider means the level at <b>full</b> Windows volume, and the filter follows the Windows volume from there: turn Windows down 10 dB and it corrects as if you were listening 10 dB quieter, with more bass and treble, like the loudness control on a hi-fi amplifier. The slider's label then also shows the level in use now, and the graph follows the volume. When Windows does the volume in software (most HDMI and USB outputs), turning down also gives the limiter room, so it stops trimming peaks that the lower volume would never let reach full scale. It follows only the main Windows volume, not an app's own volume slider, the Volume Mixer, or the volume on your amplifier or TV."]],
     [52 * mm, W - 52 * mm]))
+s.append(P("Vinyl feel", h2))
+s.append(P("Tick <b>Vinyl feel</b> to run the sound through a stage that imitates a record played on a turntable, before the "
+           "loudness correction. Its sliders are greyed out while it is off. 100% on Vinyl amount and Warmth is a realistic, "
+           "subtle setting (a good record on a good turntable); go higher to make it obvious."))
+s.append(table([
+    ["Slider", "Range", "What it does"],
+    ["Vinyl amount (%)", "0 - 300 (default 100)", "Tone and stereo width: a gentle lift around 200 Hz, a dip around 3.2 kHz, a softer top end above 10 kHz, and slightly narrower stereo (as a cartridge's crosstalk gives). At 300%: +3 dB at 200 Hz, -3 dB at 3.2 kHz, about -7 dB at 15 kHz."],
+    ["Mono bass below (Hz)", "off, 40 - 300 (default 150)", "Bass below this frequency is made mono, as records are cut. Below 40 it is off."],
+    ["Warmth (%)", "0 - 300 (default 30)", "Adds 2nd harmonic (and a little 3rd), more on louder passages, like a phono stage. On a loud tone: 2nd harmonic at -37 dB at 30%, -27 dB at 100%, -17 dB at 300%."],
+    ["Surface noise (%)", "off, 1 - 100 (default off)", "Record surface noise: a quiet hiss, ticks and the odd louder pop. At 100%: hiss around -50 dBFS, several ticks a second, a pop every few seconds (a well-played record). Heard only while something is playing."],
+    ["Wow & flutter (%)", "off, 1 - 100 (default off)", "A slow, slightly irregular wobble in pitch, as from a turntable's speed variation, plus a faint fast flutter. At 100%: up to about 0.3%, like a worn or budget deck; most noticeable on piano and long held notes. Adds about 2 ms of delay while it is on."]],
+    [38 * mm, 34 * mm, W - 72 * mm]))
 s.append(P("Device list and buttons", h2))
 s.append(table([
     ["Item", "Meaning"],
