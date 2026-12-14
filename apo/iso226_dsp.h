@@ -43,10 +43,18 @@ struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
-// One band per table frequency, plus (holdTreble) high shelves that carry the treble on above 12.5 kHz:
-// one at 13.5 kHz to hold, a second at 17 kHz so the pair can follow a continued slope.
-constexpr int MAXB = NB + 2;
-constexpr double SHELF_HZ = 13500.0, SHELF2_HZ = 17000.0;
+// One band per table frequency, plus (holdTreble) four more above 12.5 kHz, fitted with the others:
+// shelves at 13 and 17.5 kHz and peaking bands at 15 and 17 kHz. A single shelf left a dip of up to
+// 0.7 dB just above 12.5 kHz when holding, and two shelves couldn't follow a steep continued slope
+// (up to 2.9 dB short at 96 kHz, 8 dB off with some settings); this set stays within about 0.5 dB.
+#ifndef ISO226_SHELVES
+// negative: a peaking band (Q BAND_Q) there. Each is used only well below Nyquist (under 0.4 fs), so the
+// last three only at high sample rates (88.2 kHz and up), where the fit runs on to 80 kHz.
+#define ISO226_SHELVES 13000.0, -15000.0, -17000.0, 17500.0, -20000.0, -24000.0, 28000.0
+#endif
+constexpr double SHELF_HZ[] = {ISO226_SHELVES};
+constexpr int NSHELF = (int)(sizeof(SHELF_HZ) / sizeof(SHELF_HZ[0]));
+constexpr int MAXB = NB + NSHELF;
 
 // The target above 12.5 kHz at f: held, or the slope of the last ISO 226 step (10 -> 12.5 kHz, in dB
 // per octave) carried on, capped in size at the larger of the bass boost (t[0], the 20 Hz gain) and
@@ -133,7 +141,7 @@ inline void targetGains(const Params& p, double* t) {
 // Same maths as pc_loudness.c in Surround Bridge / Surround Player.
 constexpr double BAND_Q = 2.15;
 constexpr int NG = 4 * (NB - 1) + 1;
-constexpr int NGX = NG + 12;   // holdTreble: the grid goes on in 1/12-octave steps from 12.5 to 20 kHz
+constexpr int NGX = NG + 33;   // holdTreble: the grid goes on in 1/12-octave steps from 12.5 to 80 kHz
 
 inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = nullptr) {
     out = Coeffs();
@@ -148,13 +156,17 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
         if (FREQ[i] < 0.45 * fs) idx[m++] = i;
     // holdTreble: a high shelf as one more band, fitted together with the rest (only if the 12.5 kHz band
     // exists and the shelf is well below Nyquist)
-    const bool shelf = p.holdTreble && m == NB && SHELF_HZ < 0.4 * fs;
-    const bool shelf2 = shelf && p.holdTreble == 2 && SHELF2_HZ < 0.4 * fs;   // the slope needs two
+    int ns = 0;   // shelves: those well below Nyquist
+    if (p.holdTreble && m == NB)
+        while (ns < NSHELF && std::fabs(SHELF_HZ[ns]) < 0.4 * fs) ++ns;
+    const bool shelf = ns > 0;
     const int mt = m;   // table bands
     auto band = [&](int j, double dB) {
-        return j < mt ? peaking(FREQ[idx[j]], fs, dB, BAND_Q) : highshelf(j == mt ? SHELF_HZ : SHELF2_HZ, fs, dB);
+        if (j < mt) return peaking(FREQ[idx[j]], fs, dB, BAND_Q);
+        const double f = SHELF_HZ[j - mt];
+        return f < 0 ? peaking(-f, fs, dB, BAND_Q) : highshelf(f, fs, dB);
     };
-    const int mb = m + (shelf ? 1 : 0) + (shelf2 ? 1 : 0);
+    const int mb = m + ns;
 
     // the grid and the target on it
     double wg[NGX], tg[NGX];
@@ -171,8 +183,10 @@ inline void design(const Params& p, double fs, Coeffs& out, double* fitErrDb = n
     if (shelf)
         for (int k = 1; k <= NGX - NG; ++k) {
             const double f = FREQ[NB - 1] * std::pow(2.0, k / 12.0);
-            if (f > 20000.0 || f >= 0.45 * fs) break;
+            if (f > 80000.0 || f >= 0.45 * fs) break;
             wg[ng] = 2.0 * PI * f / fs;
+            // on above 20 kHz too (high sample rates), so the fit holds the treble at its cap there instead of
+            // letting it climb on into the ultrasonic
             tg[ng] = trebleAbove(p, t, f);
             ++ng;
         }
