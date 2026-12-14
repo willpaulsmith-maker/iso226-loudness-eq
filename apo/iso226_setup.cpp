@@ -10,6 +10,7 @@
 #define _UNICODE
 #define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
 #include <commctrl.h>
 #include <aclapi.h>
 #include <shellapi.h>
@@ -620,7 +621,7 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"26"
+#define APP_VERSION L"27"
 static HWND g_tab, g_about, g_manual;
 
 // The user manual: the copy the installer puts beside the program, else the one on GitHub.
@@ -638,6 +639,8 @@ static void OpenManual(HWND h) {
 static int g_page = 0;   // 0 = Settings, 1 = About
 static const wchar_t* ABOUT_TEXT = L"ISO 226 Loudness Compensation\r\n\r\nVersion " APP_VERSION;
 
+static void Layout(HWND h);
+static int g_sy = 0;
 static void ShowPage(int page) {
     g_page = page;
     const int sw = page == 0 ? SW_SHOW : SW_HIDE;
@@ -649,6 +652,8 @@ static void ShowPage(int page) {
     ShowWindow(g_status, sw);
     ShowWindow(g_about, page == 1 ? SW_SHOW : SW_HIDE);
     ShowWindow(g_manual, page == 1 ? SW_SHOW : SW_HIDE);
+    g_sy = 0;
+    Layout(g_main);
     InvalidateRect(g_main, nullptr, TRUE);
 }
 static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
@@ -944,60 +949,115 @@ static void DoUninstall() {
     MessageBoxW(g_main, msg.c_str(), L"Uninstall", MB_ICONINFORMATION);
 }
 
+// ------------------------------------------------------------------ scrolling
+// The window can be made as small as you like; below the size the controls need, it scrolls.
+static int g_sx = 0;   // (g_sy is declared above ShowPage) scroll position of the page, in pixels
+static int MinContentW() { return (int)(680 * g_s); }
+static int MinContentH() { return g_page == 1 ? (int)(200 * g_s) : (int)(760 * g_s); }
+static void Layout(HWND h);
+static bool CanScroll(int bar) {
+    SCROLLINFO si = {sizeof si, SIF_RANGE | SIF_PAGE};
+    return GetScrollInfo(g_main, bar, &si) && (int)si.nPage <= si.nMax;
+}
+static void ScrollTo(HWND h, int bar, int pos) {
+    int& v = bar == SB_VERT ? g_sy : g_sx;
+    if (pos == v) return;
+    v = pos;
+    Layout(h);   // clamps it and moves the controls
+}
+static void OnScroll(HWND h, int bar, int code) {
+    SCROLLINFO si = {sizeof si, SIF_ALL};
+    GetScrollInfo(h, bar, &si);
+    const int line = (int)(40 * g_s);
+    int pos = si.nPos;
+    switch (code) {
+    case SB_LINEUP: pos -= line; break;
+    case SB_LINEDOWN: pos += line; break;
+    case SB_PAGEUP: pos -= (int)si.nPage; break;
+    case SB_PAGEDOWN: pos += (int)si.nPage; break;
+    case SB_THUMBTRACK: case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+    case SB_TOP: pos = 0; break;
+    case SB_BOTTOM: pos = si.nMax; break;
+    default: return;
+    }
+    ScrollTo(h, bar, pos);
+}
+
 static void Layout(HWND h) {
     if (!g_ready) return;
+    // The controls are laid out on a page at least MinContentW x MinContentH; a smaller window
+    // shows scroll bars and the page moves under it (g_sx, g_sy).
+    static bool busy = false;
+    if (busy) return;   // showing or hiding a scroll bar resizes the client area: ignore that WM_SIZE
+    busy = true;
+    const int minW = MinContentW(), minH = MinContentH();
     RECT c;
+    for (int pass = 0; pass < 3; ++pass) {   // a scroll bar appearing can make the other one needed
+        GetClientRect(h, &c);
+        SCROLLINFO si = {sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS};
+        si.nMin = 0; si.nMax = minH - 1; si.nPage = (UINT)std::max<LONG>(c.bottom, 1);
+        g_sy = std::max(0, std::min(g_sy, minH - (int)c.bottom)); si.nPos = g_sy;
+        SetScrollInfo(h, SB_VERT, &si, TRUE);
+        si.nMax = minW - 1; si.nPage = (UINT)std::max<LONG>(c.right, 1);
+        g_sx = std::max(0, std::min(g_sx, minW - (int)c.right)); si.nPos = g_sx;
+        SetScrollInfo(h, SB_HORZ, &si, TRUE);
+    }
     GetClientRect(h, &c);
-    const int W = c.right, H = c.bottom;
+    busy = false;
+    const int W = std::max((int)c.right, minW), H = std::max((int)c.bottom, minH);
+    const int ox = -g_sx, oy = -g_sy;
+    auto P = [&](HWND w, int x, int y, int cx, int cy) {
+        SetWindowPos(w, nullptr, x + ox, y + oy, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    };
     const int m = (int)(10 * g_s), rowH = (int)(32 * g_s), chkH = (int)(22 * g_s), btnH = (int)(28 * g_s), stH = (int)(22 * g_s);
     const int lblH = (int)(20 * g_s);
     // the tab strip across the top; both pages sit below it
     const int tabH = (int)(26 * g_s);
-    SetWindowPos(g_tab, nullptr, 0, 0, W, tabH, SWP_NOZORDER);
-    SetWindowPos(g_about, nullptr, 2 * m, tabH + 2 * m, W - 4 * m, (int)(80 * g_s), SWP_NOZORDER);
-    SetWindowPos(g_manual, nullptr, 2 * m, tabH + 2 * m + (int)(80 * g_s) + m, (int)(180 * g_s), btnH, SWP_NOZORDER);
+    P(g_tab, 0, 0, W, tabH);
+    P(g_about, 2 * m, tabH + 2 * m, W - 4 * m, (int)(80 * g_s));
+    P(g_manual, 2 * m, tabH + 2 * m + (int)(80 * g_s) + m, (int)(180 * g_s), btnH);
     int avail = H - tabH - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
     int y = tabH + m;
-    GRAPH = {m, y, W - m, y + graphH};
+    GRAPH = {m + ox, y + oy, W - m + ox, y + graphH + oy};
     y += graphH + m;
     const int lw = (int)(240 * g_s);
     for (int i = 0; i < 4; ++i) {
-        SetWindowPos(g_lbl[i], nullptr, m, y + (rowH - lblH) / 2, lw, lblH, SWP_NOZORDER);
-        SetWindowPos(g_tb[i], nullptr, m + lw, y, std::max(W - 2 * m - lw, 50), rowH, SWP_NOZORDER);
+        P(g_lbl[i], m, y + (rowH - lblH) / 2, lw, lblH);
+        P(g_tb[i], m + lw, y, std::max(W - 2 * m - lw, 50), rowH);
         y += rowH;
     }
     y += m / 2;
     const int x1 = m, w1 = (int)(90 * g_s), x2 = x1 + w1, w2 = (int)(340 * g_s), x3 = x2 + w2;
-    SetWindowPos(g_chk[0], nullptr, x1, y, w1, chkH, SWP_NOZORDER);
-    SetWindowPos(g_chk[1], nullptr, x2, y, w2, chkH, SWP_NOZORDER);
-    SetWindowPos(g_chk[2], nullptr, x3, y, std::max(W - x3 - m, (int)(200 * g_s)), chkH, SWP_NOZORDER);
-    SetWindowPos(g_chk[3], nullptr, x1, y + chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    P(g_chk[0], x1, y, w1, chkH);
+    P(g_chk[1], x2, y, w2, chkH);
+    P(g_chk[2], x3, y, std::max(W - x3 - m, (int)(200 * g_s)), chkH);
+    P(g_chk[3], x1, y + chkH + m / 4, std::max(W - 2 * m, 100), chkH);
     // (a drop-down list: the height given here is that of the open list)
-    SetWindowPos(g_chk[5], nullptr, x1, y + 2 * chkH + m / 4, std::min(std::max(W - 2 * m, 100), (int)(560 * g_s)), 6 * chkH, SWP_NOZORDER);
-    SetWindowPos(g_chk[6], nullptr, x1, y + 3 * chkH + m / 4, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    P(g_chk[5], x1, y + 2 * chkH + m / 4, std::min(std::max(W - 2 * m, 100), (int)(560 * g_s)), 6 * chkH);
+    P(g_chk[6], x1, y + 3 * chkH + m / 4, std::max(W - 2 * m, 100), chkH);
     y += 4 * chkH + m / 4 + m;
-    SetWindowPos(g_chk[4], nullptr, x1, y, std::max(W - 2 * m, 100), chkH, SWP_NOZORDER);
+    P(g_chk[4], x1, y, std::max(W - 2 * m, 100), chkH);
     y += chkH;
     for (int i = 4; i < NTB; ++i) {
-        SetWindowPos(g_lbl[i], nullptr, m, y + (rowH - lblH) / 2, lw, lblH, SWP_NOZORDER);
-        SetWindowPos(g_tb[i], nullptr, m + lw, y, std::max(W - 2 * m - lw, 50), rowH, SWP_NOZORDER);
+        P(g_lbl[i], m, y + (rowH - lblH) / 2, lw, lblH);
+        P(g_tb[i], m + lw, y, std::max(W - 2 * m - lw, 50), rowH);
         y += rowH;
     }
     y += m;
-    SetWindowPos(g_list, nullptr, m, y, W - 2 * m, listH, SWP_NOZORDER);
+    P(g_list, m, y, W - 2 * m, listH);
     ListView_SetColumnWidth(g_list, 0, (W - 2 * m) * 62 / 100);
     ListView_SetColumnWidth(g_list, 1, (W - 2 * m) * 34 / 100);
     y += listH + m;
     const int bw[4] = {(int)(200 * g_s), (int)(120 * g_s), (int)(120 * g_s), (int)(150 * g_s)};
     int x = m;
     for (int i = 0; i < 4; ++i) {
-        SetWindowPos(g_btn[i], nullptr, x, y, bw[i], btnH, SWP_NOZORDER);
+        P(g_btn[i], x, y, bw[i], btnH);
         x += bw[i] + m;
     }
     y += btnH + m;
-    SetWindowPos(g_status, nullptr, m, y, W - 2 * m, stH, SWP_NOZORDER);
+    P(g_status, m, y, W - 2 * m, stH);
     InvalidateRect(h, nullptr, TRUE);
 }
 
@@ -1104,14 +1164,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mi = (MINMAXINFO*)l;
-        RECT r = {0, 0, (int)(680 * g_s), (int)(760 * g_s)};
+        RECT r = {0, 0, (int)(320 * g_s), (int)(200 * g_s)};   // smaller than the controls: it scrolls
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         mi->ptMinTrackSize.x = r.right - r.left;
         mi->ptMinTrackSize.y = r.bottom - r.top;
         return 0;
     }
     case WM_HSCROLL:
-        PushSettings();
+        if (l == 0) OnScroll(h, SB_HORZ, LOWORD(w));   // the window's own scroll bar
+        else PushSettings();                          // a slider
+        return 0;
+    case WM_VSCROLL:
+        if (l == 0) OnScroll(h, SB_VERT, LOWORD(w));
+        return 0;
+    case WM_MOUSEWHEEL: {
+        const int d = GET_WHEEL_DELTA_WPARAM(w);
+        const bool horiz = (GET_KEYSTATE_WPARAM(w) & MK_SHIFT) || !CanScroll(SB_VERT);
+        const int bar = horiz ? SB_HORZ : SB_VERT;
+        if (CanScroll(bar)) ScrollTo(h, bar, (bar == SB_VERT ? g_sy : g_sx) - MulDiv(d, (int)(120 * g_s), WHEEL_DELTA));
+        return 0;
+    }
+    case WM_MOUSEHWHEEL:
+        if (CanScroll(SB_HORZ)) ScrollTo(h, SB_HORZ, g_sx + MulDiv(GET_WHEEL_DELTA_WPARAM(w), (int)(120 * g_s), WHEEL_DELTA));
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
@@ -1232,11 +1306,19 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     int ww = std::min((int)(rc.right - rc.left), (int)(wa.right - wa.left));
     int wh = std::min((int)(rc.bottom - rc.top), (int)(wa.bottom - wa.top));
-    HWND h = CreateWindowExW(0, L"ISO226Setup", L"ISO 226 Loudness Compensation", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND h = CreateWindowExW(0, L"ISO226Setup", L"ISO 226 Loudness Compensation", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL,
                              wa.left + ((wa.right - wa.left) - ww) / 2, wa.top + ((wa.bottom - wa.top) - wh) / 2, ww, wh, nullptr, nullptr, hi, nullptr);
     ShowWindow(h, show);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if ((msg.message == WM_MOUSEWHEEL || msg.message == WM_MOUSEHWHEEL) && msg.hwnd != h &&
+            (CanScroll(SB_VERT) || CanScroll(SB_HORZ))) {
+            POINT pt = {GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)};
+            HWND under = WindowFromPoint(pt);
+            const bool own = under == g_list || IsChild(g_list, under) ||
+                             (msg.hwnd == g_chk[5] && SendMessageW(g_chk[5], CB_GETDROPPEDSTATE, 0, 0));
+            if (!own && GetAncestor(msg.hwnd, GA_ROOT) == h) msg.hwnd = h;
+        }
         if (!IsDialogMessageW(h, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
