@@ -30,9 +30,11 @@ final class Dsp {
     static final class Params {
         double listen = 60, ref = 83;
         int strength = 100, limit = 15;
-        boolean extrapolate = true, holdTreble = false;
+        boolean extrapolate = true;
+        /** Above 12.5 kHz: 0 fade to flat, 1 hold the 12.5 kHz gain, 2 continue the slope (up to the bass boost). */
+        int trebleMode = 0;
         boolean vinyl = false;
-        int vinylAmount = 100;
+        int vinylAmount = 100;   // 0..300 (100 = the old full amount of the 200 Hz lift)
     }
 
     // ---------------------------------------------------------------- ISO 226
@@ -94,15 +96,24 @@ final class Dsp {
     }
 
     // Above 12.5 kHz ISO 226 has no data. The Windows filter's top band (a peaking band at 12.5 kHz, Q 2.15)
-    // lets the boost fade to flat; this has the same shape. With holdTreble the 12.5 kHz gain is kept.
+    // lets the boost fade to flat; this has the same shape. Hold keeps the 12.5 kHz gain; slope carries on
+    // the 10 -> 12.5 kHz rise at the same dB per octave, never past the bass boost (the 20 Hz gain) or the limit
+    // (as treble_above() in the Windows filter and pc_loudness.c).
     private static final double[] TOP_BAND = peaking(12500.0, 6.0, 2.15);
 
     /** Loudness gain (dB) at f, from the 29 table gains (interpolated in dB over log f). */
-    static double loudnessDb(double[] t, boolean holdTreble, double f) {
+    static double loudnessDb(double[] t, int trebleMode, double limit, double f) {
         if (f <= FREQ[0]) return t[0];
         if (f >= FREQ[NB - 1]) {
-            if (holdTreble) return t[NB - 1];
-            return t[NB - 1] * magDb(TOP_BAND, f) / magDb(TOP_BAND, FREQ[NB - 1]);
+            double t12 = t[NB - 1];
+            if (trebleMode == 1) return t12;
+            if (trebleMode == 2) {
+                double slope = (t12 - t[NB - 2]) / (Math.log(FREQ[NB - 1] / FREQ[NB - 2]) / Math.log(2.0));
+                double v = t12 + slope * Math.log(f / FREQ[NB - 1]) / Math.log(2.0);
+                double cap = Math.min(Math.max(Math.abs(t[0]), Math.abs(t12)), limit);
+                return Math.min(cap, Math.max(-cap, v));
+            }
+            return t12 * magDb(TOP_BAND, f) / magDb(TOP_BAND, FREQ[NB - 1]);
         }
         int i = 0;
         while (FREQ[i + 1] < f) ++i;
@@ -110,13 +121,51 @@ final class Dsp {
         return t[i] + x * (t[i + 1] - t[i]);
     }
 
-    /** Vinyl tone (dB) at f: rumble filter, +1 dB at 200 Hz, -1 dB at 3.2 kHz, -2.5 dB shelf from 10 kHz. */
+    /**
+     * Vinyl tone (dB) at f, as the Windows version (v25): rumble filter, +1 dB at 200 Hz per 100 % (up to +3 at 300 %),
+     * a -2.5 dB shelf from 10 kHz and a -1 dB dip at 3.2 kHz that reach their full depth only at 300 %; the dip is
+     * made shallower if needed so the 1-6 kHz range never sinks below the curve's lowest point at 6-7 kHz.
+     */
     static double vinylDb(int amountPct, double f) {
-        double amt = Math.min(Math.max(amountPct, 0), 100) / 100.0;
-        return magDb(highpass(25.0, 0.7071), f)
-                + magDb(peaking(200.0, 1.0 * amt, 0.7), f)
-                + magDb(peaking(3200.0, -1.0 * amt, 1.0), f)
-                + magDb(highshelf(10000.0, -2.5 * amt), f);
+        double[][] tone = vinylTone(amountPct);
+        double r = magDb(highpass(25.0, 0.7071), f);
+        for (double[] q : tone) r += magDb(q, f);
+        return r;
+    }
+
+    private static int cachedAmount = -1;
+    private static double[][] cachedTone;
+
+    private static synchronized double[][] vinylTone(int amountPct) {
+        int a = Math.min(Math.max(amountPct, 0), 300);
+        if (a == cachedAmount) return cachedTone;
+        double[][] t = new double[3][];
+        t[0] = peaking(200.0, a / 100.0, 0.7);
+        t[2] = highshelf(10000.0, -2.5 * a / 300.0);
+        double gm = -1.0 * a / 300.0;
+        t[1] = peaking(3200.0, gm, 1.0);
+        if (gm < 0 && lowest(t, 1000.0, 6000.0, 1.01) < lowest(t, 6000.0, 7000.0, 1.002)) {
+            double lo = gm, hi = 0.0;
+            for (int it = 0; it < 30; ++it) {
+                double mid = 0.5 * (lo + hi);
+                t[1] = peaking(3200.0, mid, 1.0);
+                if (lowest(t, 1000.0, 6000.0, 1.01) < lowest(t, 6000.0, 7000.0, 1.002)) lo = mid; else hi = mid;
+            }
+            t[1] = peaking(3200.0, hi, 1.0);
+        }
+        cachedAmount = a;
+        cachedTone = t;
+        return t;
+    }
+
+    private static double lowest(double[][] t, double f0, double f1, double step) {
+        double m = 1e9;
+        for (double f = f0; f <= f1; f *= step) {
+            double r = 0;
+            for (double[] q : t) r += magDb(q, f);
+            m = Math.min(m, r);
+        }
+        return m;
     }
 
     // ---------------------------------------------------------------- the EQ bands
@@ -141,7 +190,7 @@ final class Dsp {
         double[] t = targetGains(p);
         float[] g = new float[CENTRE.length];
         for (int i = 0; i < g.length; ++i) {
-            double v = loudnessDb(t, p.holdTreble, CENTRE[i]);
+            double v = loudnessDb(t, p.trebleMode, p.limit, CENTRE[i]);
             if (p.vinyl) v += vinylDb(p.vinylAmount, CENTRE[i]);
             g[i] = (float) v;
         }

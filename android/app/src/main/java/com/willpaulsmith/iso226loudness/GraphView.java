@@ -52,7 +52,7 @@ public class GraphView extends View {
         double ymin = -5, ymax = 5;
         for (int i = 0; i < N; ++i) {
             f[i] = 20.0 * Math.pow(1000.0, i / (N - 1.0));
-            lo[i] = active ? Dsp.loudnessDb(t, params.holdTreble, f[i]) : 0;
+            lo[i] = active ? Dsp.loudnessDb(t, params.trebleMode, params.limit, f[i]) : 0;
             vi[i] = params.vinyl ? Dsp.vinylDb(params.vinylAmount, f[i]) : 0;
             ymin = Math.min(ymin, lo[i]);
             ymax = Math.max(ymax, lo[i]);

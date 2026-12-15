@@ -8,6 +8,13 @@ uninstall from Settings ▸ Apps, which also detaches the filter), or the portab
 Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_Loudness_User_Manual.pdf)**. v18 (2026-12-13): no dots on the graph, just the filter line. v17 (2026-12-13): the graph draws the loudness filter as built, from 20 Hz to 20 kHz (the ISO 226 standard ends at 12.5 kHz; above that the filter fades to flat). New option **Hold the treble boost above 12.5 kHz** adds a high shelf, fitted with the other bands, that keeps the 12.5 kHz gain up to 20 kHz (within about 0.5 dB; off by default). v16 (2026-12-13): optional **Vinyl feel** stage, run before the loudness filters: mono bass below an adjustable frequency (side-channel Linkwitz-Riley high-pass, as a cutting lathe's elliptical EQ does), 25 Hz rumble filter, cartridge-like crosstalk (about -26 dB, worse at high frequencies), +1 dB at 200 Hz / -1 dB at 3.2 kHz / -2.5 dB shelf from 10 kHz, and level-dependent 2nd-harmonic warmth (band-limited, so no aliasing). Off by default; tick it and use the Vinyl amount, Mono bass and Warmth sliders. v15 (2026-12-13): the program no longer asks for administrator rights every time it opens; Windows asks only for Attach and Uninstall (the buttons with the shield), and moving the sliders never asks. v14 (2026-11-30): with *Keep overall level* on, peaks that the boost pushes past full scale are now turned down by a limiter (-1 dBFS, all channels together) instead of being clipped, which distorted loud music with a big bass boost. v13 (2026-11-29): the filter now follows the ISO 226 curve smoothly between its 29 frequencies
 (within 0.3 dB; v12 dipped up to 2.8 dB in the bass between bands). Installing v15 over an earlier version updates an attached driver by itself.
 
+
+## Android
+**[bin/ISO226Loudness-Android.apk](bin/ISO226Loudness-Android.apk)** (Android 10+, no root), built from `android/`;
+**[Android manual](docs/ISO226_Loudness_Android_Manual.md)**. 1.2 (2026-12-15): the treble above 12.5 kHz is a choice
+(fade, hold, or continue the slope up to the bass boost), Vinyl amount goes to 300 % with the Windows v25 tone, and the
+About tab has an Open the user manual button.
+
 ## Layout
 - `apo/vinyl_dsp.h` - vinyl feel stage (v16)
 - `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)

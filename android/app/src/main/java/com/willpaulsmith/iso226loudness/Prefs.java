@@ -18,7 +18,8 @@ final class Prefs {
     static final String LIMIT = "limit";
     static final String EXTRAP = "extrapolate";
     static final String KEEP = "keep_level";
-    static final String HOLD = "hold_treble";
+    static final String HOLD = "hold_treble";         // 1.1: on/off (read only to carry it over)
+    static final String TREBLE = "treble_mode";       // 0 fade, 1 hold, 2 continue the slope
     static final String VINYL = "vinyl";
     static final String VINYL_AMT = "vinyl_amount";
     static final String BOOT = "start_at_boot";
@@ -36,10 +37,16 @@ final class Prefs {
         p.strength = s.getInt(STRENGTH, 100);
         p.limit = s.getInt(LIMIT, 15);
         p.extrapolate = s.getBoolean(EXTRAP, true);
-        p.holdTreble = s.getBoolean(HOLD, false);
+        p.trebleMode = trebleMode(c);
         p.vinyl = s.getBoolean(VINYL, false);
         p.vinylAmount = s.getInt(VINYL_AMT, 100);
         return p;
+    }
+
+    static int trebleMode(Context c) {
+        SharedPreferences s = get(c);
+        if (s.contains(TREBLE)) return Math.min(2, Math.max(0, s.getInt(TREBLE, 0)));
+        return s.getBoolean(HOLD, false) ? 1 : 0;   // the 1.1 switch
     }
 
     static double currentListen(Context c) {

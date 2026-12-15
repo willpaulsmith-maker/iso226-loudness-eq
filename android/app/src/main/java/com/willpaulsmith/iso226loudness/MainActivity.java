@@ -77,15 +77,31 @@ public class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException ignored) { }
         about.setText("ISO 226 Loudness\n\nVersion " + version);
         about.setTextSize(18);
-        about.setPadding(pad * 2, pad * 2, pad * 2, pad * 2);
-        about.setVisibility(View.GONE);
-        root.addView(about, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        Button manual = new Button(this);
+        manual.setText("Open the user manual");
+        manual.setOnClickListener(v -> {
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(
+                        "https://github.com/willpaulsmith-maker/iso226-loudness-eq/blob/android/docs/ISO226_Loudness_Android_Manual.md")));
+            } catch (RuntimeException ignored) { }
+        });
+        LinearLayout aboutPage = new LinearLayout(this);
+        aboutPage.setOrientation(LinearLayout.VERTICAL);
+        aboutPage.setPadding(pad * 2, pad * 2, pad * 2, pad * 2);
+        aboutPage.addView(about);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mp.topMargin = pad * 2;
+        aboutPage.addView(manual, mp);
+        ScrollView aboutScroll = new ScrollView(this);
+        aboutScroll.addView(aboutPage);
+        aboutScroll.setVisibility(View.GONE);
+        root.addView(aboutScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
 
         View.OnClickListener pick = v -> {
             boolean showAbout = v == tAbout;
             scroll.setVisibility(showAbout ? View.GONE : View.VISIBLE);
-            about.setVisibility(showAbout ? View.VISIBLE : View.GONE);
+            aboutScroll.setVisibility(showAbout ? View.VISIBLE : View.GONE);
             tSettings.setAlpha(showAbout ? 0.55f : 1f);
             tAbout.setAlpha(showAbout ? 1f : 0.55f);
         };
@@ -152,13 +168,36 @@ public class MainActivity extends Activity {
         addSlider(col, "Max boost / cut", "%d dB", Prefs.LIMIT, 15, 3, 30);
         addSwitch("Extrapolate beyond ISO 226 range (20-90 phon)", Prefs.EXTRAP, true);
         addSwitch("Keep overall level (no headroom cut; peaks are limited)", Prefs.KEEP, true);
-        addSwitch("Hold the treble boost above 12.5 kHz (ISO 226 has no data there; off = fade to flat)", Prefs.HOLD, false);
+        // above 12.5 kHz, where ISO 226 has no data
+        TextView tl = new TextView(this);
+        tl.setText("Treble above 12.5 kHz (ISO 226 has no data there)");
+        tl.setPadding(0, (int) (8 * dp), 0, 0);
+        col.addView(tl);
+        RadioGroup treble = new RadioGroup(this);
+        String[] tNames = {"Fade the boost to flat", "Hold the 12.5 kHz boost up to 20 kHz", "Continue the slope, up to the bass boost"};
+        int[] tIds = new int[3];
+        for (int i = 0; i < 3; ++i) {
+            RadioButton r = new RadioButton(this);
+            r.setText(tNames[i]);
+            r.setId(View.generateViewId());
+            tIds[i] = r.getId();
+            treble.addView(r);
+        }
+        treble.check(tIds[Prefs.trebleMode(this)]);
+        treble.setOnCheckedChangeListener((g, id) -> {
+            for (int i = 0; i < 3; ++i)
+                if (tIds[i] == id) prefs.edit().putInt(Prefs.TREBLE, i).apply();
+            refresh();
+        });
+        col.addView(treble);
 
         // ---- vinyl
         heading("Vinyl");
         Switch vin = addSwitch("Vinyl tone (rumble filter, a little low-mid body, softer top)", Prefs.VINYL, false);
         LinearLayout vg = group();
-        addSlider(vg, "Vinyl amount", "%d %%", Prefs.VINYL_AMT, 100, 0, 100);
+        addSlider(vg, "Vinyl amount", "%d %%", Prefs.VINYL_AMT, 100, 0, 300);
+        note(vg, "100 % is subtle: the 200 Hz body grows with the amount, while the softer top and the 3.2 kHz dip "
+                + "reach their full depth only at 300 %.");
         vinylGroup = vg;
         vin.setOnCheckedChangeListener((v, c) -> {
             prefs.edit().putBoolean(Prefs.VINYL, c).apply();
@@ -166,8 +205,9 @@ public class MainActivity extends Activity {
             refresh();
         });
         vinylGroup.setVisibility(vin.isChecked() ? View.VISIBLE : View.GONE);
-        note(col, "The mono bass, crosstalk and warmth of the Windows version need to mix the channels or add "
-                + "harmonics, which Android only allows on a rooted phone.");
+        note(col, "The mono bass, crosstalk, warmth, surface noise and wow & flutter of the Windows version need to "
+                + "mix the channels, add harmonics or noise, or delay the sound, which Android's system-wide equaliser "
+                + "can't do without a rooted phone.");
 
         // ---- other
         heading("Other");
