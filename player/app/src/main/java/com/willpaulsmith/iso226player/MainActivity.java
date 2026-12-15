@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         prefs = Prefs.get(this);
         dp = getResources().getDisplayMetrics().density;
+        StallWatch.start(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout bar = new LinearLayout(this);
@@ -490,6 +491,29 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mp.topMargin = pad;
         a.addView(manual, mp);
+        // stall reports (the screen thread stuck for more than 0.7 s): to send if the app freezes
+        heading(a, "If the app freezes");
+        TextView rep = text(a, "", 11, false);
+        rep.setTypeface(Typeface.MONOSPACE);
+        rep.setTextIsSelectable(true);
+        Runnable showRep = () -> rep.setText(StallWatch.reports(this));
+        showRep.run();
+        LinearLayout rb = new LinearLayout(this);
+        Button copy = new Button(this), clr = new Button(this), upd = new Button(this);
+        copy.setText("Copy report");
+        upd.setText("Refresh");
+        clr.setText("Clear");
+        copy.setOnClickListener(v -> {
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                    android.content.ClipData.newPlainText("ISO 226 Player report", StallWatch.reports(this)));
+            Toast.makeText(this, "Copied: paste it into a message", Toast.LENGTH_SHORT).show();
+        });
+        upd.setOnClickListener(v -> showRep.run());
+        clr.setOnClickListener(v -> { StallWatch.clear(this); showRep.run(); });
+        rb.addView(copy);
+        rb.addView(upd);
+        rb.addView(clr);
+        a.addView(rb);
         TextView cr = text(a, "Plays FLAC, MP3, M4A/AAC, WAV, Ogg Vorbis, Opus and whatever else your phone decodes, in stereo or "
                 + "multichannel. The sound engine is the Headphone Virtualiser's: head model after C. P. Brown and R. O. Duda (1998), "
                 + "ISO 226:2003 loudness and the Vinyl feel as in Surround Bridge and the ISO 226 Loudness program.", 12, false);

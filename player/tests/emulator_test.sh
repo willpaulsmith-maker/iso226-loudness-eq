@@ -58,6 +58,7 @@ LOG=$(adb logcat -d)
 skipped=$(echo "$LOG" | grep -c "Skipped [0-9]* frames")
 anr=$(echo "$LOG" | grep -E "ANR in $PKG|Input dispatching timed out" | head -3)
 echo "$LOG" | grep -E "Skipped [0-9]* frames|ANR in|Input dispatching timed out|Davey" | head -10
+echo "$LOG" | grep -A14 "ISO226Player: stall:" | grep -E "stall:|  at (com\\.willpaulsmith|android\\.(media|widget|graphics|app\\.Notif))|stuck about" | head -30
 # the main thread's stack (the emulator image allows root)
 adb root >/dev/null 2>&1; sleep 2
 PID=$(adb shell pidof $PKG | tr -d '\r')
@@ -100,6 +101,7 @@ for k in 1 2 3 4 5 6 7 8; do adb shell input tap $((SW / 8 * (k % 4 * 2 + 1))) $
 adb shell input swipe $((SW / 2)) $((SH / 2)) $((SW / 2)) $((SH / 4)) 300; sleep 2
 LOG=$(adb logcat -d)
 echo "$LOG" | grep -E "ISO226Player: (format|diag)" | tail -3
+echo "$LOG" | grep -A14 "ISO226Player: stall:" | grep -E "stall:|  at (com\\.willpaulsmith|android\\.(media|widget|graphics|app\\.Notif))|stuck about" | head -30
 echo "$LOG" | grep -E "Skipped [0-9]* frames|ANR in|Input dispatching timed out|Davey|TransactionTooLarge|OutOfMemory|FATAL" | head -12
 PID=$(adb shell pidof $PKG | tr -d '\r')
 echo "  threads by CPU:"; adb shell top -b -n 1 -H -p $PID 2>/dev/null | head -14 | tail -8

@@ -49,7 +49,14 @@ public class PlaybackService extends Service {
     private PlayerEngine engine;
     private final List<Track> queue = new ArrayList<>();
     private int index = -1;
-    private volatile Bitmap art;
+    private volatile Bitmap art, artSmall;   // the screen's, and a small copy for the notification and lock screen
+
+    private static Bitmap scaled(Bitmap b, int max) {
+        int w = b.getWidth(), h = b.getHeight();
+        if (w <= max && h <= max) return b;
+        float s = max / (float) Math.max(w, h);
+        return Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), true);
+    }
     private volatile String error = null;
     private MediaSession session;
     private AudioManager am;
@@ -127,6 +134,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        starter.shutdown();
         engine.release();
         am.abandonAudioFocusRequest(focus);
         try { unregisterReceiver(noisy); } catch (RuntimeException ignored) { }
@@ -156,16 +164,22 @@ public class PlaybackService extends Service {
     boolean surround() { return engine.surround; }
     String diag() { return engine.diag(); }
 
+    // starting a track waits for the previous one's decoder to stop: never on the screen's thread
+    private final java.util.concurrent.ExecutorService starter = java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private void open(int i, boolean play) {
         index = i;
         Track t = queue.get(i);
         if (play && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) play = false;
-        engine.start(t, 0, play);
+        final boolean p = play;
+        starter.execute(() -> engine.start(t, 0, p));
         art = null;
+        artSmall = null;
         updateMeta(t);
         new Thread(() -> {
             Bitmap b = loadArt(this, t, 1000);
-            main.post(() -> { if (current() == t) { art = b; updateMeta(t); } });
+            Bitmap small = b == null ? null : scaled(b, 384);
+            main.post(() -> { if (current() == t) { art = b; artSmall = small; updateMeta(t); } });
         }).start();
         updateState();
     }
@@ -213,7 +227,7 @@ public class PlaybackService extends Service {
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, t.durationMs);
-        if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        if (artSmall != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artSmall);
         session.setMetadata(m.build());
         startForegroundNow();
     }
@@ -242,7 +256,7 @@ public class PlaybackService extends Service {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(t == null ? "ISO 226 Player" : t.title)
                 .setContentText(t == null ? "" : t.line())
-                .setLargeIcon(art)
+                .setLargeIcon(artSmall)
                 .setContentIntent(open)
                 .setOngoing(p)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
