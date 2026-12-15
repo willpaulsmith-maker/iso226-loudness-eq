@@ -14,20 +14,19 @@ ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a flac "$D/t.flac"
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a libmp3lame -b:a 192k "$D/t.mp3" || ffmpeg -nostdin -loglevel error -i "$D/t.wav" "$D/t.mp3"
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a aac -b:a 192k "$D/t.m4a"
 ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=300:d=10,volume=0.25" -ac 6 -c:a flac "$D/t51.flac"
-ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a wavpack "$D/t.wv"   # Android can't: FFmpeg plays it
+# WavPack in Matroska: Android reads the container (so the file is readable as audio) but has no WavPack decoder, so
+# the player hands it to FFmpeg (and with FFmpeg first, FFmpeg plays it straight away)
+ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a wavpack "$D/t_wv.mka"
 ls -la "$D"
 adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
-# name:decoder (0 FFmpeg first, 1 Android's first). WavPack goes in the app's own folder: Android doesn't count .wv
-# as audio, so it isn't readable by path elsewhere (on a phone it comes through Open folder or Open with instead).
-APPDIR=/sdcard/Android/data/$PKG/files
-adb shell mkdir -p $APPDIR
-for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t.wv:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1; do
+# name:decoder (0 FFmpeg first, 1 Android's first)
+for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1; do
   f=${spec%%:*}; dec=${spec##*:}
-  dir=/sdcard/Music; [ "$f" = t.wv ] && dir=$APPDIR
+  dir=/sdcard/Music
   adb push "$D/$f" $dir/$f >/dev/null
-  case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; *.wv) mt=audio/x-wavpack;; esac
+  case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; *.mka) mt=audio/x-matroska;; esac
   adb shell am force-stop $PKG
   adb logcat -c
   adb shell am start -a android.intent.action.VIEW -t $mt -d file://$dir/$f --ei decoder $dec -n $PKG/.MainActivity >/dev/null
