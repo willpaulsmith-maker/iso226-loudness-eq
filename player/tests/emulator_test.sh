@@ -30,6 +30,7 @@ for r in 96000 192000; do
     -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000))_51noise.flac"
 done
 ls -la "$D"
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
@@ -59,7 +60,16 @@ for spec in t44_heavy.flac:0:heavy t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t
     echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p'), ${under} underruns, decode thread ${cpu:-?} CPU, $(echo "$last" | sed -n 's/.*output playing, \([0-9]*\) Hz.*/\1/p') Hz"
   else
     echo "  FAIL  $f: ${last:-no diagnostics in the log}"
-    adb logcat -d | grep -iE "AndroidRuntime|F DEBUG|F libc|ISO226|willpaulsmith|ActivityTaskManager|ActivityManager" | grep -vE "diag:" | tail -40
+    adb logcat -d | grep -iE "AndroidRuntime|F DEBUG|F libc|ISO226" | grep -vE "diag:" | tail -20
+    P2=$(adb shell pidof $PKG | tr -d '\r')
+    if [ -n "$P2" ]; then
+      adb shell kill -3 $P2; sleep 3
+      T=$(adb shell 'ls -t /data/anr/ 2>/dev/null | head -1' | tr -d '\r')
+      echo "  main thread:"; [ -n "$T" ] && adb shell cat /data/anr/$T | awk '/^"main"/,/^$/' | grep -E "^  at |^  - |^\"main|state=" | head -40
+      echo "  other app threads not waiting:"; [ -n "$T" ] && adb shell cat /data/anr/$T | grep -E '^"' | grep -vE "Waiting|Sleeping|Native" | head -10
+    else
+      echo "  (the app isn't running)"
+    fi
     fails=$((fails + 1))
   fi
 done
