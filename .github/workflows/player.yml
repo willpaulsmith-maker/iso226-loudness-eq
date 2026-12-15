@@ -1,0 +1,69 @@
+# Builds ISO 226 Player (player/) into an APK, with the Headphone Virtualiser's C engine (headphones/app/src/main/cpp) through the NDK.
+# Signed like the ISO 226 Loudness APK (Actions secrets ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD when they
+# exist, else a throwaway debug key), and committed to bin/ on the android branch.
+name: Player
+
+on:
+  push:
+    paths: ['player/**', 'headphones/app/src/main/cpp/**', 'headphones/tests/**', '.github/workflows/player.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: android-branch-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Engine tests (the C chain on this machine)
+        run: |
+          sudo apt-get install -y -q python3-numpy >/dev/null
+          C=headphones/app/src/main/cpp
+          gcc -O2 -Wall -I$C headphones/tests/hptool.c $C/hp_virt.c $C/pc_loudness.c -lm -lpthread -o hptool
+          python3 headphones/tests/engine_tests.py ./hptool
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        run: |
+          NDK=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
+          CMAKE=$(ls "$ANDROID_HOME/cmake" | sort -V | tail -1)
+          echo "NDK $NDK, CMake $CMAKE"
+          gradle -p player --no-daemon assembleRelease -PndkVer="$NDK" -PcmakeVer="$CMAKE"
+      - name: Name the APK
+        run: |
+          mkdir -p out
+          cp player/app/build/outputs/apk/release/app-release.apk out/ISO226Player-Android.apk
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ISO226Player-Android
+          path: out/ISO226Player-Android.apk
+      - name: Commit the APK to bin/
+        if: github.event_name == 'push' && github.ref == 'refs/heads/android'
+        run: |
+          git pull --rebase -q origin android
+          cp out/ISO226Player-Android.apk bin/ISO226Player-Android.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bin/ISO226Player-Android.apk
+          git diff --cached --quiet || git commit -m "ISO 226 Player APK built from ${GITHUB_SHA::7} [skip ci]"
+          git push

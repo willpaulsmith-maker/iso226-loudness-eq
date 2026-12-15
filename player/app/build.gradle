@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.willpaulsmith.iso226player'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.willpaulsmith.iso226player'
+        minSdk 29          // Android 10
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        externalNativeBuild { cmake { cFlags '-O2', '-Wall' } }
+    }
+
+    // CI passes the NDK and CMake the runner has installed (-PndkVer, -PcmakeVer)
+    if (project.hasProperty('ndkVer')) ndkVersion project.ndkVer
+    externalNativeBuild {
+        cmake {
+            path '../../headphones/app/src/main/cpp/CMakeLists.txt'   // the Headphone Virtualiser's engine, shared
+            if (project.hasProperty('cmakeVer')) version project.cmakeVer
+        }
+    }
+
+    // The signing key comes from the repository's Actions secrets (see .github/workflows/player.yml);
+    // a local build without them falls back to the debug key.
+    signingConfigs {
+        release {
+            def ks = System.getenv('ANDROID_KEYSTORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias 'iso226'
+                keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('ANDROID_KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -25,6 +25,13 @@ small, medium or large room, for any app that allows capture, with a bass contro
 features. The engine is C (`headphones/app/src/main/cpp`: `hp_virt.c` plus Surround Bridge's `pc_loudness.c` unchanged),
 tested by `headphones/tests/engine_tests.py` on every build.
 
+
+## ISO 226 Player (Android)
+**[bin/ISO226Player-Android.apk](bin/ISO226Player-Android.apk)** (Android 10+, no root, no adb), built from `player/`;
+**[manual](docs/ISO226_Player_Manual.md)**. A music player (FLAC, MP3, M4A, WAV, Ogg, Opus; stereo and 5.1/7.1) with album art and
+the Headphone Virtualiser's engine built in: virtual speakers in a small, medium or large room on or off, bass, ISO 226 loudness
+(adapting to the volume or fixed) and the Vinyl feel. It compiles the same C engine (`headphones/app/src/main/cpp`).
+
 ## Layout
 - `apo/vinyl_dsp.h` - vinyl feel stage (v16)
 - `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)

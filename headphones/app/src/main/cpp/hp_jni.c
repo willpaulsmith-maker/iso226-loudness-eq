@@ -116,3 +116,17 @@ JNIEXPORT jboolean JNICALL Java_com_willpaulsmith_hpvirt_Native_surroundSeen(JNI
     (void)env; (void)cls;
     return hp_surround_seen((HPChain *)(intptr_t)h) ? JNI_TRUE : JNI_FALSE;
 }
+
+// As processMc, with the channel layout (WAVE bits; Android's CHANNEL_OUT mask >> 2; 0 = the usual one for ch).
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_processLayout(JNIEnv *env, jclass cls, jlong h, jfloatArray in,
+                                                                          jint ch, jlong mask, jfloatArray out, jint frames) {
+    (void)cls;
+    float *i = (*env)->GetPrimitiveArrayCritical(env, in, NULL);
+    if (!i) return;
+    float *o = (*env)->GetPrimitiveArrayCritical(env, out, NULL);
+    if (o) {
+        hp_process_mc((HPChain *)(intptr_t)h, i, ch, (uint64_t)mask, o, frames);
+        (*env)->ReleasePrimitiveArrayCritical(env, out, o, 0);
+    }
+    (*env)->ReleasePrimitiveArrayCritical(env, in, i, JNI_ABORT);
+}

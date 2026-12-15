@@ -11,3 +11,7 @@ headphones/.gradle/
 headphones/app/build/
 headphones/app/.cxx/
 headphones/build/
+player/.gradle/
+player/app/build/
+player/app/.cxx/
+player/build/
