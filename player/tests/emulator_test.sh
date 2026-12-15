@@ -17,28 +17,40 @@ ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=300:d=10,volume=0.25" -ac 6 
 # WavPack in Matroska: Android reads the container (so the file is readable as audio) but has no WavPack decoder, so
 # the player hands it to FFmpeg (and with FFmpeg first, FFmpeg plays it straight away)
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a wavpack "$D/t_wv.mka"
+# high resolution: 24-bit 96 and 192 kHz stereo, 96 and 192 kHz 5.1
+for r in 96000 192000; do
+  ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=440:d=10:r=$r,volume=0.25" -f lavfi -i "sine=f=660:d=10:r=$r,volume=0.25" \
+    -filter_complex "[0][1]join=inputs=2:channel_layout=stereo" -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000)).flac"
+  ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=10:c=pink:r=$r:a=0.2" -filter_complex "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1" \
+    -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000))_51.flac"
+done
 ls -la "$D"
 adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
 # name:decoder (0 FFmpeg first, 1 Android's first)
-for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1; do
-  f=${spec%%:*}; dec=${spec##*:}
+# name:decoder[:heavy] (decoder 0 FFmpeg first, 1 Android's first; heavy = large room, loudness, vinyl with wow)
+for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1 \
+            t96.flac:0 t192.flac:0 t96_51.flac:0 t192_51.flac:0 t192.flac:1 t96_51.flac:0:heavy t192_51.flac:0:heavy; do
+  f=${spec%%:*}; rest=${spec#*:}; dec=${rest%%:*}; heavy=false; [ "${rest#*:}" = heavy ] && heavy=true
   dir=/sdcard/Music
   adb push "$D/$f" $dir/$f >/dev/null
   case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; *.mka) mt=audio/x-matroska;; esac
   adb shell am force-stop $PKG
   adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -t $mt -d file://$dir/$f --ei decoder $dec -n $PKG/.MainActivity >/dev/null
+  adb shell am start -a android.intent.action.VIEW -t $mt -d file://$dir/$f --ei decoder $dec --ez heavy $heavy -n $PKG/.MainActivity >/dev/null
   sleep 9
+  PID=$(adb shell pidof $PKG | tr -d '\r')
+  cpu=$(adb shell top -b -n 1 -H -p $PID 2>/dev/null | awk '/ decode /{print $9 "%"; exit}')
   LOG=$(adb logcat -d -s ISO226Player:V)
-  echo "---- $f ($([ $dec = 0 ] && echo "FFmpeg first" || echo "Android's decoders first"))"
+  echo "---- $f ($([ $dec = 0 ] && echo "FFmpeg first" || echo "Android's decoders first")$($heavy && echo ", large room + loudness + vinyl"))"
   echo "$LOG" | grep -E "format|diag:|playback|Exception|decoder|output:" | tail -8
   last=$(echo "$LOG" | grep "diag:" | tail -1)
   played=$(echo "$last" | sed -n 's/.*played \([0-9.]*\) s.*/\1/p')
-  if echo "$last" | grep -q "output playing" && echo "$last" | grep -q "out -" && \
-     awk -v p="${played:-0}" 'BEGIN { exit !(p >= 2.0) }'; then
-    echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p')"
+  under=$(echo "$last" | sed -n 's/.*, \([0-9]*\) underruns.*/\1/p')
+  if echo "$last" | grep -q "output playing" && echo "$last" | grep -q "out -" && [ "${under:-99}" -le 2 ] && \
+     awk -v p="${played:-0}" 'BEGIN { exit !(p >= 3.0) }'; then
+    echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p'), ${under} underruns, decode thread ${cpu:-?} CPU, $(echo "$last" | sed -n 's/.*output playing, \([0-9]*\) Hz.*/\1/p') Hz"
   else
     echo "  FAIL  $f: ${last:-no diagnostics in the log}"
     fails=$((fails + 1))

@@ -152,6 +152,11 @@ public class MainActivity extends Activity {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return;
         // (the emulator test picks the decoder this way: 0 FFmpeg first, 1 Android's first)
         if (i.hasExtra("decoder")) prefs.edit().putInt(Prefs.DECODER, i.getIntExtra("decoder", 0)).commit();
+        if (i.hasExtra("heavy")) {   // (the emulator test: everything on, the large room)
+            boolean h = i.getBooleanExtra("heavy", false);
+            prefs.edit().putBoolean(Prefs.VIRT, true).putInt(Prefs.ROOM, h ? 2 : 1).putInt(Prefs.ROOM_PCT, h ? 100 : 70)
+                    .putBoolean(Prefs.LOUD, h).putBoolean(Prefs.VINYL, h).putInt(Prefs.V_WOW, h ? 50 : 0).commit();
+        }
         Uri u = i.getData();
         new Thread(() -> {
             Track t = Library.tags(this, u, u.getLastPathSegment());

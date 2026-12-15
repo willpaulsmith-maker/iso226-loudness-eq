@@ -130,7 +130,9 @@ FFDec *ffd_open(int fd, char *err, int errlen) {
     set_layout(d, &d->dec->ch_layout, d->channels);
     d->rate = d->dec->sample_rate > 0 ? d->dec->sample_rate : 44100;
     d->out_rate = d->rate;
-    while (d->out_rate > 192000) d->out_rate /= 2;
+    // processed at 96 kHz at most (192 -> 96, 176.4 -> 88.2, DSD -> 88.2): nothing the engine does is above 20 kHz,
+    // and 192 kHz would cost twice the processing for nothing
+    while (d->out_rate > 96000) d->out_rate /= 2;
     d->duration_us = d->in.fmt->duration > 0 ? d->in.fmt->duration
                    : st->duration > 0 ? av_rescale_q(st->duration, st->time_base, AV_TIME_BASE_Q) : 0;
     d->bits = st->codecpar->bits_per_raw_sample > 0 ? st->codecpar->bits_per_raw_sample

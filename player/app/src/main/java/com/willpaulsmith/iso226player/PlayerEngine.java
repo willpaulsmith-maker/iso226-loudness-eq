@@ -166,6 +166,8 @@ final class PlayerEngine {
                 if (m != null && m.startsWith("audio/")) { ti = i; in = f; break; }
             }
             if (ti < 0) throw new IllegalStateException("no audio Android can read in this file");
+            if (in.containsKey(MediaFormat.KEY_SAMPLE_RATE) && in.getInteger(MediaFormat.KEY_SAMPLE_RATE) > 96000 && FFDecoder.available)
+                throw new IllegalStateException("above 96 kHz: FFmpeg plays it, resampled to 96 / 88.2 kHz");
             ex.selectTrack(ti);
             if (in.containsKey(MediaFormat.KEY_DURATION)) durationUs = in.getLong(MediaFormat.KEY_DURATION);
             String mime = in.getString(MediaFormat.KEY_MIME);
@@ -408,10 +410,11 @@ final class PlayerEngine {
         String st = tr == null ? "no output" : tr.getPlayState() == AudioTrack.PLAYSTATE_PLAYING ? "output playing"
                   : tr.getPlayState() == AudioTrack.PLAYSTATE_PAUSED ? "output paused" : "output stopped";
         long head = 0;
-        try { if (tr != null) head = tr.getPlaybackHeadPosition() & 0xffffffffL; } catch (RuntimeException ignored) { }
-        return String.format(Locale.UK, "%s decoder, %s, %d Hz, %d ch; decoded %.1f s, in %s, out %s; played %.1f s",
+        int under = 0;
+        try { if (tr != null) { head = tr.getPlaybackHeadPosition() & 0xffffffffL; under = tr.getUnderrunCount(); } } catch (RuntimeException ignored) { }
+        return String.format(Locale.UK, "%s decoder, %s, %d Hz, %d ch; decoded %.1f s, in %s, out %s; played %.1f s, %d underruns",
                 decoder.isEmpty() ? "no" : decoder, st, rate, channels, rate > 0 ? framesIn / (double) rate : 0, db(peakIn),
-                db(peakOut), rate > 0 ? head / (double) rate : 0);
+                db(peakOut), rate > 0 ? head / (double) rate : 0, under);
     }
 
     private static String db(float p) { return p <= 1e-6f ? "silent" : String.format(Locale.UK, "%.0f dBFS", 20 * Math.log10(p)); }

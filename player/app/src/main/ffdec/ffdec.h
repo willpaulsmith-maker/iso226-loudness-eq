@@ -1,6 +1,6 @@
 // FFmpeg decoder for ISO 226 Player: any file FFmpeg can read (DSD, APE, WavPack, ALAC, TrueHD, DTS, WMA, Musepack...),
 // read from a file descriptor (Android hands content as descriptors), decoded to interleaved float at the file's own
-// rate (halved while above 192 kHz: DSD comes out at 176.4 kHz) in the file's own channel layout.
+// rate (halved while above 96 kHz: 192 -> 96, 176.4 -> 88.2, DSD -> 88.2) in the file's own channel layout.
 #ifndef FFDEC_H
 #define FFDEC_H
 #include <stdint.h>
