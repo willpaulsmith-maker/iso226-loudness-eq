@@ -59,8 +59,19 @@ final class Sessions {
     private final Set<String> blocked = new HashSet<>();   // apps that play but can't be captured
     private volatile String lastError = null;
     private boolean closed = false;   // after releaseAll: never mute again
+    /** When the capture last carried sound (VirtService's audio thread sets it). */
+    static volatile long heardAt = 0;
+    /**
+     * Apps the capture was heard to pick up although Android's records said they don't allow it (seen on real
+     * phones: the app played twice, captured and unmuted). Kept in the settings, so it's right from the start next time.
+     */
+    private final Set<String> proven = new HashSet<>();
+    private static final String PROVEN_KEY = "capture_proven";
 
-    Sessions(Context c) { ctx = c.getApplicationContext(); }
+    Sessions(Context c) {
+        ctx = c.getApplicationContext();
+        proven.addAll(Prefs.get(ctx).getStringSet(PROVEN_KEY, new HashSet<>()));
+    }
 
     static boolean hasDump(Context c) {
         return c.checkSelfPermission(Manifest.permission.DUMP) == PackageManager.PERMISSION_GRANTED;
@@ -80,6 +91,22 @@ final class Sessions {
         Map<Integer, Info> now = find();
         if (now == null) return;
         blocked.clear();
+        // Is an app we took for uncapturable really captured? Yes if the capture carries sound while nothing is muted
+        // and every app playing captured usages is one of those.
+        if (muted.isEmpty() && System.currentTimeMillis() - heardAt < 1500) {
+            Set<String> playing = new HashSet<>();
+            boolean onlyBlocked = true;
+            for (Info i : now.values()) {
+                if (!usageCaptured(i) || i.uid == Process.myUid() || java.util.Arrays.asList(EXCLUDED).contains(i.pkg)) continue;
+                playing.add(i.pkg);
+                if (allowedByRecords(i)) onlyBlocked = false;
+            }
+            if (onlyBlocked && !playing.isEmpty()) {
+                boolean added = false;
+                for (String p : playing) if (proven.add(p)) { added = true; Log.i(TAG, p + " is captured after all: muting its own output"); }
+                if (added) Prefs.get(ctx).edit().putStringSet(PROVEN_KEY, new HashSet<>(proven)).apply();
+            }
+        }
         for (Info i : now.values()) {
             if (muted.containsKey(i.sid)) continue;
             if (!eligible(i)) continue;
@@ -108,12 +135,23 @@ final class Sessions {
         mutedPkg.clear();
     }
 
+    private static boolean usageCaptured(Info i) {
+        return i.usage.equals("USAGE_MEDIA") || i.usage.equals("USAGE_GAME") || i.usage.equals("USAGE_UNKNOWN");
+    }
+
     private boolean eligible(Info i) {
         if (i.uid == Process.myUid() || i.pkg.equals(ctx.getPackageName())) return false;
         for (String x : EXCLUDED) if (x.equals(i.pkg)) return false;
-        if (!(i.usage.equals("USAGE_MEDIA") || i.usage.equals("USAGE_GAME") || i.usage.equals("USAGE_UNKNOWN"))) return false;
+        if (!usageCaptured(i)) return false;
+        if (proven.contains(i.pkg)) return true;   // heard in the capture: whatever the records say
+        if (!allowedByRecords(i)) { blocked.add(i.pkg); return false; }
+        return true;
+    }
+
+    /** What Android's records say: the track's flags, the policy service's list, else the app's target SDK. */
+    private boolean allowedByRecords(Info i) {
         // AudioAttributes.FLAG_NO_MEDIA_PROJECTION: this track refuses capture
-        if ((i.flags & 0x400) != 0) { blocked.add(i.pkg); return false; }
+        if ((i.flags & 0x400) != 0) return false;
         Boolean allowed = captureAllowed.get(i.pkg);
         if (allowed == null) {
             // not in the policy log: the manifest default (allowed from Android 10's target SDK on)
@@ -124,8 +162,7 @@ final class Sessions {
                 allowed = false;
             }
         }
-        if (!allowed) { blocked.add(i.pkg); return false; }
-        return true;
+        return allowed;
     }
 
     private AudioEffect mute(int sid) {

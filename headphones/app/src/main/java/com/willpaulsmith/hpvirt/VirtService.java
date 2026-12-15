@@ -224,6 +224,8 @@ public class VirtService extends Service {
                 have += n;
                 int fr = have / ch;
                 if (fr == 0) continue;
+                for (int k = 0; k < fr * ch; k++)   // the capture carries sound: Sessions uses it to judge what's captured
+                    if (in[k] > 1e-4f || in[k] < -1e-4f) { Sessions.heardAt = System.currentTimeMillis(); break; }
                 Native.processMc(engine, in, ch, out, fr);
                 track.write(out, 0, fr * 2, AudioTrack.WRITE_BLOCKING);
                 int rest = have - fr * ch;   // a partial frame (shouldn't happen): keep it

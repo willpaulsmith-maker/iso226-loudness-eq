@@ -1,4 +1,4 @@
-# Headphone Virtualiser for Android — user manual (version 1.2)
+# Headphone Virtualiser for Android — user manual (version 1.2.1)
 
 Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
 plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
@@ -98,6 +98,9 @@ Nothing ever goes above −1 dBFS: a limiter at the end turns peaks down smoothl
 - Only one app can use this kind of processing at a time: turn off other equaliser apps (and the phone's own
   sound effects, if they have no effect otherwise).
 - Switching off, or closing the app from the notification, gives every app its normal sound back at once.
+- If you hear the music twice (a delayed copy on top), the app's own sound wasn't muted. Check that Setup shows the
+  first adb command as done. Since 1.2.1 the app also notices by itself when an app it took for uncapturable is
+  captured after all, mutes it within a second or so, and remembers it for next time.
 
 ## About tab
 
