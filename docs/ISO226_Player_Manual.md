@@ -1,4 +1,4 @@
-# ISO 226 Player for Android — user manual (version 1.0)
+# ISO 226 Player for Android — user manual (version 1.1)
 
 A music player with the Headphone Virtualiser's sound built in: your files, in stereo or 5.1/7.1, through virtual
 speakers in a small, medium or large room (or not), with a bass control, ISO 226 loudness compensation that can
@@ -10,9 +10,17 @@ file manager when Android asks.
 
 ## Formats
 
-Android's own decoders: **FLAC, MP3, M4A/AAC, WAV, Ogg Vorbis, Opus** on every phone, and whatever else yours decodes
-(often ALAC, AC3/E-AC3, AMR). Any sample rate and bit depth the decoder gives (16, 24, 32-bit and float), mono, stereo,
-5.1 and 7.1. The Playing tab shows the format, for example "FLAC 24-bit · 96 kHz · 5.1".
+Two decoders are built in:
+
+- **FFmpeg** (first by default): FLAC, MP3, M4A/AAC, ALAC, WAV, AIFF, Ogg Vorbis, Opus, and also **DSD** (DSF, DFF; played at
+  176.4 kHz), **APE** (Monkey's Audio), **WavPack**, TTA, TAK, Musepack, WMA (including lossless), Dolby Digital / Plus /
+  TrueHD, DTS, MPEG-4 ALS, Shorten and more, at full resolution (24-bit stays 24-bit). It also reads tags and cover art
+  from files Android can't.
+- **Android's own decoders**: whatever your phone decodes (16-bit output).
+
+If the first decoder can't play a file, the other takes over by itself. Sound ▸ Decoder sets which goes first. The
+Playing tab shows the format and which decoder is in use, for example "FLAC 24-bit · 96 kHz · 5.1", and a line of
+diagnostics (decoded and played time, input and output level) to help if something doesn't play.
 
 ## Tabs
 
@@ -38,6 +46,7 @@ Android's own decoders: **FLAC, MP3, M4A/AAC, WAV, Ogg Vorbis, Opus** on every p
     the bass boost).
   - **Vinyl feel**: amount (0–300 %), mono bass, warmth, surface noise, wow & flutter.
   - The graph shows loudness + bass (red) and the Vinyl tone (blue). A limiter keeps everything under −1 dBFS.
+- **Decoder** (Sound tab, 1.1): FFmpeg first, or Android's first.
 - **About**: version, credits, and a button that opens this manual.
 
 ## Playback
