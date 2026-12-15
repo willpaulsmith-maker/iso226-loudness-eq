@@ -7,3 +7,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+headphones/.gradle/
+headphones/app/build/
+headphones/app/.cxx/
+headphones/build/

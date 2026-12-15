@@ -1,0 +1,72 @@
+# Headphone Virtualiser for Android — user manual (version 1.0)
+
+Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
+plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
+program (loudness compensation that can follow your volume buttons, the treble choice above 12.5 kHz and the
+whole Vinyl feel). Android 10 or later; no root.
+
+**Download:** [bin/HeadphoneVirtualiser-Android.apk](../bin/HeadphoneVirtualiser-Android.apk). Allow installing
+from your browser or file manager when Android asks.
+
+## How it works, and the one-time setup
+
+Without root, Android doesn't let an app change the sound of other apps beyond a simple equaliser. So the app
+does what RootlessJamesDSP does: it **captures** what the other apps play (Android's playback capture, the
+same feature screen recorders use for sound), processes it, plays the result, and **silences each app's own,
+unprocessed output** so you hear only the processed sound.
+
+To know which apps are playing (and so which to silence), it needs a permission that only a computer can grant.
+Once:
+
+1. On the phone, turn on **Developer options** (Settings ▸ About phone ▸ tap *Build number* seven times), then
+   **USB debugging** in Developer options.
+2. Install Android's platform tools (adb) on a computer, connect the phone by USB and allow the computer.
+3. Run (the app shows these under **Setup**, with a Copy button):
+
+   ```
+   adb shell pm grant com.willpaulsmith.hpvirt android.permission.DUMP
+   adb shell appops set com.willpaulsmith.hpvirt PROJECT_MEDIA allow
+   ```
+
+   The second line is optional: it stops Android asking to share the screen each time you switch on. If it does
+   ask, choose **the entire screen**. Only the sound is used; nothing is recorded or kept.
+
+The permission survives restarts; it's lost only if you uninstall the app. You can turn USB debugging off again.
+
+## Settings
+
+- **On**: starts processing (allow audio capture the first time). The status line says which apps are being
+  processed and which play **unprocessed** because they don't allow capture (Spotify and Chrome, for example);
+  those keep playing as they always did.
+- **Headphone virtualisation**
+  - **Virtual speakers in a room**: two speakers 30 degrees either side of you. Each ear hears both, with the
+    delay and the shading of the head (a spherical-head model), so the sound sits in front of you rather than
+    inside your head.
+  - **Room size**: **Small** (a study, short decay), **Medium** (a living room, about half a second) or
+    **Large** (a hall, about a second), with the walls' reflections worked out from the room's shape.
+  - **Room level**: how much of the room you hear; 0 keeps just the speakers (a natural crossfeed).
+  - A voice in the middle comes out with the same tone as before (the app evens out the head and room colour
+    for it), so switching virtualisation on doesn't make things duller or brighter.
+- **Bass**: a 100 Hz shelf from −12 to +12 dB.
+- **Loudness (ISO 226)**: as in the ISO 226 Loudness app. **Follow the phone's volume buttons** (set the level
+  your headphones play at full volume) or a **fixed level**; reference level, strength, max boost / cut,
+  extrapolate, keep overall level, and **Treble above 12.5 kHz** (fade, hold, or continue the slope up to the
+  bass boost).
+- **Vinyl feel**: the full version from the Windows program, applied to the music before the room: **Vinyl
+  amount** (0–300 %), **Mono bass below**, **Warmth** (phono-stage harmonics), **Surface noise** (only while
+  something plays) and **Wow & flutter**.
+- The **graph** shows the tone controls: loudness + bass (red) and the Vinyl tone (blue).
+
+Nothing ever goes above −1 dBFS: a limiter at the end turns peaks down smoothly.
+
+## Good to know
+
+- Processing adds a little delay (tens of milliseconds), so video can look slightly out of sync.
+- Phone calls, notifications and alarms are never touched.
+- Only one app can use this kind of processing at a time: turn off other equaliser apps (and the phone's own
+  sound effects, if they have no effect otherwise).
+- Switching off, or closing the app from the notification, gives every app its normal sound back at once.
+
+## About tab
+
+The version number, credits, and **Open the user manual**, which opens this page.

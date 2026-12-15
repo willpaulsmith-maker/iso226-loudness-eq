@@ -1,0 +1,99 @@
+// JNI bridge for com.willpaulsmith.hpvirt.Native.
+#include <jni.h>
+#include <string.h>
+
+#include "hp_virt.h"
+
+// The loudness settings travel as an int array in this order (Prefs.loudness() builds it):
+// enabled, listen, ref, strength, limit, extrapolate, keep_level, treble_mode, follow_volume,
+// vinyl, vinyl_amount, vinyl_mono_hz, vinyl_warmth, vinyl_noise, vinyl_wow
+#define NLOUD 15
+
+static void to_loud(JNIEnv *env, jintArray a, jfloat vol, PCLoudness *l) {
+    jint v[NLOUD] = {0};
+    jsize n = (*env)->GetArrayLength(env, a);
+    (*env)->GetIntArrayRegion(env, a, 0, n < NLOUD ? n : NLOUD, v);
+    memset(l, 0, sizeof(*l));
+    l->enabled = v[0];
+    l->listen_db = v[1];
+    l->ref_db = v[2];
+    l->strength_pct = v[3];
+    l->limit_db = v[4];
+    l->extrapolate = v[5];
+    l->keep_level = v[6];
+    l->treble_mode = v[7];
+    l->follow_volume = v[8];
+    l->volume_db = vol;
+    l->vinyl = v[9];
+    l->vinyl_amount_pct = v[10];
+    l->vinyl_mono_hz = v[11];
+    l->vinyl_warmth_pct = v[12];
+    l->vinyl_noise_pct = v[13];
+    l->vinyl_wow_pct = v[14];
+    pc_loudness_sanitize(l);
+}
+
+JNIEXPORT jlong JNICALL Java_com_willpaulsmith_hpvirt_Native_create(JNIEnv *env, jclass cls, jint rate) {
+    (void)env; (void)cls;
+    return (jlong)(intptr_t)hp_create(rate);
+}
+
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_free(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    hp_free((HPChain *)(intptr_t)h);
+}
+
+// hp: virt, room, room_pct, bass (dB)
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_set(JNIEnv *env, jclass cls, jlong h, jintArray hp,
+                                                                jintArray loud, jfloat vol) {
+    (void)cls;
+    jint v[4] = {0};
+    (*env)->GetIntArrayRegion(env, hp, 0, 4, v);
+    HPSettings s = {v[0], v[1], v[2], (float)v[3]};
+    PCLoudness l;
+    to_loud(env, loud, vol, &l);
+    hp_set((HPChain *)(intptr_t)h, &s, &l);
+}
+
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_process(JNIEnv *env, jclass cls, jlong h, jfloatArray buf,
+                                                                    jint frames) {
+    (void)cls;
+    float *p = (*env)->GetPrimitiveArrayCritical(env, buf, NULL);
+    if (!p) return;
+    hp_process((HPChain *)(intptr_t)h, p, frames);
+    (*env)->ReleasePrimitiveArrayCritical(env, buf, p, 0);
+}
+
+JNIEXPORT jfloat JNICALL Java_com_willpaulsmith_hpvirt_Native_peak(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    int lim;
+    return hp_peak((HPChain *)(intptr_t)h, &lim);
+}
+
+// The graph: the loudness filter (at the followed volume) and the Vinyl tone, n points 20 Hz - 20 kHz.
+JNIEXPORT jint JNICALL Java_com_willpaulsmith_hpvirt_Native_loudnessCurve(JNIEnv *env, jclass cls, jintArray loud,
+                                                                          jfloat vol, jint vinyl, jdoubleArray f,
+                                                                          jdoubleArray g) {
+    (void)cls;
+    PCLoudness l;
+    to_loud(env, loud, vol, &l);
+    jsize n = (*env)->GetArrayLength(env, f);
+    double *fp = (*env)->GetDoubleArrayElements(env, f, NULL), *gp = (*env)->GetDoubleArrayElements(env, g, NULL);
+    int got;
+    if (vinyl) {
+        l.vinyl = 1;
+        got = pc_vinyl_curve(&l, 48000, n, fp, gp);
+    } else {
+        l.enabled = 1;
+        l.vinyl = 0;
+        got = pc_loudness_curve(&l, 48000, n, fp, gp);
+    }
+    (*env)->ReleaseDoubleArrayElements(env, f, fp, 0);
+    (*env)->ReleaseDoubleArrayElements(env, g, gp, 0);
+    return got;
+}
+
+JNIEXPORT jdouble JNICALL Java_com_willpaulsmith_hpvirt_Native_bassDb(JNIEnv *env, jclass cls, jfloat db, jdouble f) {
+    (void)env; (void)cls;
+    return hp_bass_db(db, 48000, f);
+}

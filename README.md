@@ -15,6 +15,14 @@ Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_L
 (fade, hold, or continue the slope up to the bass boost), Vinyl amount goes to 300 % with the Windows v25 tone, and the
 About tab has an Open the user manual button.
 
+
+## Headphone Virtualiser (Android)
+**[bin/HeadphoneVirtualiser-Android.apk](bin/HeadphoneVirtualiser-Android.apk)** (Android 10+, no root; one-time adb
+step), built from `headphones/`; **[manual](docs/Headphone_Virtualiser_Manual.md)**. Headphones sound like two speakers in a
+small, medium or large room, for any app that allows capture, with a bass control and the loudness and Vinyl feel
+features. The engine is C (`headphones/app/src/main/cpp`: `hp_virt.c` plus Surround Bridge's `pc_loudness.c` unchanged),
+tested by `headphones/tests/engine_tests.py` on every build.
+
 ## Layout
 - `apo/vinyl_dsp.h` - vinyl feel stage (v16)
 - `apo/iso226_dsp.h` - DSP core (ISO 226 gains, 29-band peaking biquad least-squares fit (Q 2.15), headroom / keep-level soft clip)
