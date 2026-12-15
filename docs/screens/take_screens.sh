@@ -1,7 +1,6 @@
 #!/bin/bash
 # Screenshots of the four Android apps for the user manuals, on an emulator (.github/workflows/manual-screens.yml).
 # Installs bin/*.apk, walks through each app's screens by tapping labels, and writes docs/img/android/*.png.
-set -u
 OUT=${1:-docs/img/android}
 mkdir -p "$OUT"
 D=$(mktemp -d)
@@ -10,13 +9,15 @@ UI=""
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; UI=$(adb shell cat /sdcard/ui.xml); }
 bounds() { echo "$UI" | tr '>' '\n' | grep -m1 -F "text=\"$1" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p'; }
 tap() {   # tap the first label starting with $1
-  dump; local b; b=$(bounds "$1"); set -- $b
+  local label="$1" b
+  dump; b=$(bounds "$label"); set -- $b
   if [ -n "${1:-}" ]; then adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 1.2; return 0; fi
-  echo "  (no \"$1\" on the screen)"; return 1
+  echo "  (no \"$label\" on the screen)"; return 1
 }
 scroll_to() {   # scroll until the label starting with $1 is near the top
+  local label="$1" b
   for i in $(seq 1 12); do
-    dump; local b; b=$(bounds "$1"); set -- $b
+    dump; b=$(bounds "$label"); set -- $b
     if [ -n "${1:-}" ]; then
       local y=$(( ($2 + $4) / 2 )) top=$(( SH * 16 / 100 ))
       [ $y -gt $((top + 40)) ] && adb shell input swipe $((SW / 2)) $y $((SW / 2)) $top 1500 && sleep 1.2
@@ -24,7 +25,7 @@ scroll_to() {   # scroll until the label starting with $1 is near the top
     fi
     adb shell input swipe $((SW / 2)) $((SH * 75 / 100)) $((SW / 2)) $((SH * 30 / 100)) 1200; sleep 0.8
   done
-  echo "  (couldn't find \"$1\")"; return 1
+  echo "  (couldn't find \"$label\")"; return 1
 }
 top() { for i in 1 2 3 4; do adb shell input swipe $((SW / 2)) $((SH * 30 / 100)) $((SW / 2)) $((SH * 85 / 100)) 200; done; sleep 1; }
 shot() { sleep 1.5; adb exec-out screencap -p > "$OUT/$1.png"; echo "  shot $1"; }
