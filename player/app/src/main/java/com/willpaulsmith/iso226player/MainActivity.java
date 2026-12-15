@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private SeekBar npSeek;
     private Button playBtn;
     private boolean dragging = false;
+    private boolean syncing = false;   // a control is being moved to match a setting changed elsewhere
     private Bitmap shownArt;
     private Track shownTrack;
 
@@ -218,12 +219,18 @@ public class MainActivity extends Activity {
         Switch virt = new Switch(this);
         virt.setText("Headphone virtualiser (speakers in a room)");
         virt.setChecked(prefs.getBoolean(Prefs.VIRT, true));
-        virt.setOnCheckedChangeListener((x, c) -> prefs.edit().putBoolean(Prefs.VIRT, c).apply());
+        virt.setOnCheckedChangeListener((x, c) -> { if (!syncing) prefs.edit().putBoolean(Prefs.VIRT, c).apply(); });
         v.addView(virt);
         RadioGroup room = radio(v, Prefs.ROOM, 1, "Small", "Medium", "Large");
         room.setOrientation(LinearLayout.HORIZONTAL);
-        listen((s, k) -> {   // the Sound tab changes it too
-            if (Prefs.VIRT.equals(k) && virt.isChecked() != s.getBoolean(k, true)) virt.setChecked(s.getBoolean(k, true));
+        listen((s, k) -> {   // the Sound tab changes it too: follow, later and without answering back
+            if (!Prefs.VIRT.equals(k)) return;
+            handler.post(() -> {
+                boolean on = prefs.getBoolean(Prefs.VIRT, true);
+                if (virt.isChecked() == on) return;
+                syncing = true;
+                try { virt.setChecked(on); } finally { syncing = false; }
+            });
         });
         return v;
     }
@@ -402,7 +409,17 @@ public class MainActivity extends Activity {
         note(vg, "Stereo comes from two speakers 30 degrees either side; 5.1 and 7.1 files put each channel on its own speaker "
                 + "around you. Off: plain stereo (surround files are mixed down to stereo). For headphones, not speakers.");
         virtGroup = vg;
-        virt.setOnCheckedChangeListener((v, c) -> { prefs.edit().putBoolean(Prefs.VIRT, c).apply(); showGroups(); });
+        virt.setOnCheckedChangeListener((v, c) -> { if (!syncing) prefs.edit().putBoolean(Prefs.VIRT, c).apply(); showGroups(); });
+        listen((s, k) -> {
+            if (!Prefs.VIRT.equals(k)) return;
+            handler.post(() -> {
+                boolean on = prefs.getBoolean(Prefs.VIRT, true);
+                if (virt.isChecked() == on) return;
+                syncing = true;
+                try { virt.setChecked(on); } finally { syncing = false; }
+                showGroups();
+            });
+        });
 
         heading(col, "Bass");
         addSlider(col, "Bass (100 Hz)", Prefs.BASS, 0, -12, 12, v -> (v > 0 ? "+" : "") + v + " dB");
@@ -581,14 +598,20 @@ public class MainActivity extends Activity {
         }
         g.check(ids[Math.max(0, Math.min(names.length - 1, prefs.getInt(key, def)))]);
         g.setOnCheckedChangeListener((gr, id) -> {
+            if (syncing) return;   // moved to match the other copy of this setting: not a choice of the user's
             for (int i = 0; i < ids.length; ++i) if (ids[i] == id && prefs.getInt(key, def) != i) prefs.edit().putInt(key, i).apply();
             refreshSound();
         });
-        listen((s, k) -> {   // the same setting shown on two tabs
-            if (key.equals(k)) {
-                int i = Math.max(0, Math.min(names.length - 1, s.getInt(k, def)));
-                if (g.getCheckedRadioButtonId() != ids[i]) g.check(ids[i]);
-            }
+        // The same setting shown on two tabs (the room size): follow the other copy, later and without answering back.
+        // (Done at once, the two copies set each other off for ever and the screen froze.)
+        listen((s, k) -> {
+            if (!key.equals(k)) return;
+            handler.post(() -> {
+                int i = Math.max(0, Math.min(names.length - 1, prefs.getInt(key, def)));
+                if (g.getCheckedRadioButtonId() == ids[i]) return;
+                syncing = true;
+                try { g.check(ids[i]); } finally { syncing = false; }
+            });
         });
         parent.addView(g);
         return g;

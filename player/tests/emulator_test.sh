@@ -81,6 +81,13 @@ adb shell am start -a android.intent.action.VIEW -t audio/flac -d file:///sdcard
 sleep 4
 W=$(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p'); set -- $W; SW=${1:-1080}; SH=${2:-2400}
 for k in 1 2 3 4 5 6; do adb shell input tap $((SW / 8 * (k % 4 * 2 + 1))) $((SH / 40 * 3)); sleep 0.7; done   # the tabs
+# the room size, on the Playing tab, several times (two copies of it once froze the screen)
+adb shell input tap $((SW / 8)) $((SH / 40 * 3)); sleep 1
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; UIR=$(adb shell cat /sdcard/ui.xml)
+for name in Large Small Medium Large; do
+  b=$(echo "$UIR" | tr '>' '\n' | grep -m1 "text=\"$name\"" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  set -- $b; [ -n "${1:-}" ] && adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )) && echo "  tapped $name"; sleep 1
+done
 adb shell input tap $((SW / 2)) $((SH / 2)); sleep 3
 PID=$(adb shell pidof $PKG | tr -d '\r')
 LOG=$(adb logcat -d)
