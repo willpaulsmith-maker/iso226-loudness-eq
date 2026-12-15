@@ -149,6 +149,8 @@ public class MainActivity extends Activity {
     /** "Open with" from a file manager or another app. */
     private void handleOpen(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return;
+        // (the emulator test picks the decoder this way: 0 FFmpeg first, 1 Android's first)
+        if (i.hasExtra("decoder")) prefs.edit().putInt(Prefs.DECODER, i.getIntExtra("decoder", 0)).commit();
         Uri u = i.getData();
         new Thread(() -> {
             Track t = Library.tags(this, u, u.getLastPathSegment());
