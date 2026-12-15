@@ -174,8 +174,8 @@ public class MainActivity extends Activity {
         row.addView(builtIn);
         bg.addView(row);
         load.setOnClickListener(x -> {
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-            try { startActivityForResult(pick, REQ_BRIR); } catch (RuntimeException e) { Toast.makeText(this, "No file picker", Toast.LENGTH_LONG).show(); }
+            Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try { startActivityForResult(open, REQ_BRIR); } catch (RuntimeException e) { Toast.makeText(this, "No file picker", Toast.LENGTH_LONG).show(); }
         });
         builtIn.setOnClickListener(x -> { prefs.edit().putString(Prefs.BRIR_URI, "").putString(Prefs.BRIR_NAME, "").apply(); showBrir(); });
         addSwitch(bg, "Equalise to flat (so a centred voice sounds neutral)", Prefs.BRIR_EQ, true);
