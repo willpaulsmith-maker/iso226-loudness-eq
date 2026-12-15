@@ -13,14 +13,14 @@ Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_L
 **[bin/ISO226Loudness-Android.apk](bin/ISO226Loudness-Android.apk)** (Android 10+, no root), built from `android/`, and the
 **Car edition** **[bin/ISO226Loudness-Android-Car.apk](bin/ISO226Loudness-Android-Car.apk)** (per-app mode, so the filter reaches
 Android Auto, and a fixed listening level while in the car);
-**[Android manual](docs/ISO226_Loudness_Android_Manual.md)**. 1.2 (2026-12-15): the treble above 12.5 kHz is a choice
+**[Android manual (PDF)](docs/ISO226_Loudness_Android_Manual.pdf)** ([web](docs/ISO226_Loudness_Android_Manual.md)). 1.2 (2026-12-15): the treble above 12.5 kHz is a choice
 (fade, hold, or continue the slope up to the bass boost), Vinyl amount goes to 300 % with the Windows v25 tone, and the
 About tab has an Open the user manual button.
 
 
 ## Headphone Virtualiser (Android)
 **[bin/HeadphoneVirtualiser-Android.apk](bin/HeadphoneVirtualiser-Android.apk)** (Android 10+, no root; one-time adb
-step), built from `headphones/`; **[manual](docs/Headphone_Virtualiser_Manual.md)**. Headphones sound like two speakers in a
+step), built from `headphones/`; **[manual (PDF)](docs/Headphone_Virtualiser_Manual.pdf)** ([web](docs/Headphone_Virtualiser_Manual.md)). Headphones sound like two speakers in a
 small, medium or large room, or in a measured room (full BRIR convolution: a built-in set, or your own HeSuVi / Impulcifer
 WAV), for any app that allows capture, with a bass control and the loudness and Vinyl feel features. The engine is C
 (`headphones/app/src/main/cpp`: `hp_virt.c`, `hp_brir.c` plus Surround Bridge's `pc_loudness.c` unchanged), tested by
@@ -29,7 +29,7 @@ WAV), for any app that allows capture, with a bass control and the loudness and 
 
 ## ISO 226 Player (Android)
 **[bin/ISO226Player-Android.apk](bin/ISO226Player-Android.apk)** (Android 10+, no root, no adb), built from `player/`;
-**[manual](docs/ISO226_Player_Manual.md)**. A music player (FLAC, MP3, M4A, WAV, Ogg, Opus, and with FFmpeg DSD, APE, WavPack, TrueHD, DTS, WMA and more; stereo and 5.1/7.1) with album art and
+**[manual (PDF)](docs/ISO226_Player_Manual.pdf)** ([web](docs/ISO226_Player_Manual.md)). A music player (FLAC, MP3, M4A, WAV, Ogg, Opus, and with FFmpeg DSD, APE, WavPack, TrueHD, DTS, WMA and more; stereo and 5.1/7.1) with album art and
 the Headphone Virtualiser's engine built in: virtual speakers in a small, medium or large room, or a measured room (full BRIR
 convolution: a built-in set, or your own HeSuVi / Impulcifer WAV), on or off, bass, ISO 226 loudness
 (adapting to the volume or fixed) and the Vinyl feel. It compiles the same C engine (`headphones/app/src/main/cpp`).

@@ -110,17 +110,7 @@ tap "Playing"; sleep 3; shot player-playing
 adb shell am force-stop $P; launch $P
 tap "Sound"; sleep 1; shot player-sound
 tap "Measured: full"; sleep 2; alive $P "after Measured"; scroll_to "Headphone virtualiser"; shot player-measured
-dump; echo "$UI" | tr '>' '\n' | grep -F 'text="Modelled: a head' | sed -n 's/.*\(bounds="[^"]*"\).*/  Modelled radio: \1/p'
-tap "Modelled: a head"; sleep 3; alive $P "after Modelled"
-echo "  in front: $(adb shell dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity' | tr -s ' ')"
-adb exec-out screencap -p > "$OUT/zz-debug-1-after-modelled.png"
-for k in 2 3 4; do
-  adb shell input swipe $((SW / 2)) $((SH * 75 / 100)) $((SW / 2)) $((SH * 30 / 100)) 1200; sleep 1.5
-  echo "  after swipe $k: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity' | tr -s ' ')"
-  adb exec-out screencap -p > "$OUT/zz-debug-$k-swipe.png"
-done
-adb logcat -d | grep -E "ActivityTaskManager|ActivityManager: (Start|Kill)|START u0|WindowManager.*(home|Home)|Launcher" | tail -12
-adb logcat -d | grep -E "ActivityTaskManager|ActivityManager: (Start|Kill)|Displayed|START u0" | tail -8
+tap "Modelled: a head"; sleep 2; alive $P "after Modelled"
 scroll_to "Loudness (ISO 226)"; tap "Loudness compensation"; scroll_to "Loudness (ISO 226)"; shot player-loudness
 scroll_to "Vinyl feel"; tap "Vinyl feel (shapes"; scroll_to "Vinyl feel"; shot player-vinyl
 scroll_to "Decoder"; shot player-decoder
