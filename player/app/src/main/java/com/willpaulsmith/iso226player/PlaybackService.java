@@ -154,6 +154,7 @@ public class PlaybackService extends Service {
     long duration() { return engine.durationUs / 1000; }
     String format() { return engine.format; }
     boolean surround() { return engine.surround; }
+    String diag() { return engine.diag(); }
 
     private void open(int i, boolean play) {
         index = i;

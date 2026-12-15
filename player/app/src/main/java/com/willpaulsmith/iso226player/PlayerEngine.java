@@ -68,6 +68,9 @@ final class PlayerEngine {
         durationUs = t.durationMs * 1000;
         surround = false;
         format = "";
+        framesIn = 0;
+        peakIn = peakOut = 0;
+        bits = 0;
         thread = new Thread(() -> run(t), "decode");
         thread.start();
     }
@@ -131,7 +134,7 @@ final class PlayerEngine {
             ex.selectTrack(ti);
             if (in.containsKey(MediaFormat.KEY_DURATION)) durationUs = in.getLong(MediaFormat.KEY_DURATION);
             String mime = in.getString(MediaFormat.KEY_MIME);
-            int bits = in.containsKey("bits-per-sample") ? in.getInteger("bits-per-sample")
+            bits = in.containsKey("bits-per-sample") ? in.getInteger("bits-per-sample")
                      : in.containsKey(MediaFormat.KEY_PCM_ENCODING) ? bitsOf(in.getInteger(MediaFormat.KEY_PCM_ENCODING)) : 0;
             codec = MediaCodec.createDecoderByType(mime);
             in.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);   // float out where the decoder can
@@ -141,8 +144,6 @@ final class PlayerEngine {
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean inputDone = false;
-            int enc = AudioFormat.ENCODING_PCM_16BIT;
-            long mask = 0;
             float[] fin = new float[0], fout = new float[0];
             while (!stop) {
                 // seek
@@ -181,25 +182,12 @@ final class PlayerEngine {
                 }
                 int oi = codec.dequeueOutputBuffer(info, 5000);
                 if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    MediaFormat of = codec.getOutputFormat();
-                    int r = of.getInteger(MediaFormat.KEY_SAMPLE_RATE), ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                    enc = of.containsKey(MediaFormat.KEY_PCM_ENCODING) ? of.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
-                    mask = of.containsKey(MediaFormat.KEY_CHANNEL_MASK) ? (of.getInteger(MediaFormat.KEY_CHANNEL_MASK) & 0xffffffffL) >> 2 : 0;
-                    if (Long.bitCount(mask) != ch) mask = 0;   // no usable mask: the engine takes the usual layout
-                    if (bits == 0) bits = bitsOf(enc);
-                    if (r != rate || ch != channels) {
-                        if (track != null) { track.release(); track = null; }
-                        if (engine != 0) { Native.free(engine); engine = 0; }
-                        rate = r;
-                        channels = ch;
-                        engine = Native.create(r);
-                        settingsDirty = true;
-                    }
-                    format = String.format(Locale.UK, "%s%s · %s kHz · %s", codecName, bits > 0 && lossless(mime) ? " " + bits + "-bit" : "",
-                            khz(r), layoutName(ch));
+                    takeFormat(codec.getOutputFormat(), mime, codecName);
                     continue;
                 }
                 if (oi < 0) continue;
+                // some decoders hand over audio without announcing its format first: take it from the codec
+                if (engine == 0) takeFormat(codec.getOutputFormat(), mime, codecName);
                 if (settingsDirty && engine != 0 && hp != null) {
                     settingsDirty = false;
                     Native.set(engine, hp, loud, volDb);
@@ -217,7 +205,15 @@ final class PlayerEngine {
                     codec.releaseOutputBuffer(oi, false);
                     if (track == null) track = openTrack(rate);
                     if (!paused && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) try { track.play(); } catch (RuntimeException ignored) { }
+                    float pi = 0, po = 0;
+                    for (int k = 0; k < samples; k++) pi = Math.max(pi, Math.abs(fin[k]));
                     Native.processLayout(engine, fin, channels, mask, fout, frames);
+                    for (int k = 0; k < frames * 2; k++) po = Math.max(po, Math.abs(fout[k]));
+                    peakIn = Math.max(peakIn * 0.9f, pi);
+                    peakOut = Math.max(peakOut * 0.9f, po);
+                    framesIn += frames;
+                    long now = System.currentTimeMillis();
+                    if (now - lastLog > 2000) { lastLog = now; Log.i(TAG, "diag: " + diag()); }
                     if (channels > 2 && Native.surroundSeen(engine)) surround = true;
                     int off = 0;
                     while (off < frames * 2 && !stop && seekToUs < 0) {
@@ -266,6 +262,47 @@ final class PlayerEngine {
             rate = channels = 0;
         }
     }
+
+    private int bits, enc = AudioFormat.ENCODING_PCM_16BIT;
+    private long mask = 0;
+
+    private void takeFormat(MediaFormat of, String mime, String codecName) {
+        int r = of.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? of.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+        int ch = of.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
+        enc = of.containsKey(MediaFormat.KEY_PCM_ENCODING) ? of.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
+        mask = of.containsKey(MediaFormat.KEY_CHANNEL_MASK) ? (of.getInteger(MediaFormat.KEY_CHANNEL_MASK) & 0xffffffffL) >> 2 : 0;
+        if (Long.bitCount(mask) != ch || ch <= 2) mask = 0;   // the engine's usual layout (mono = centre, stereo = front pair)
+        if (bits == 0) bits = bitsOf(enc);
+        if (r != rate || ch != channels || engine == 0) {
+            if (track != null) { track.release(); track = null; }
+            if (engine != 0) { Native.free(engine); engine = 0; }
+            rate = r;
+            channels = ch;
+            engine = Native.create(r);
+            settingsDirty = true;
+        }
+        format = String.format(Locale.UK, "%s%s \u00b7 %s kHz \u00b7 %s", codecName, bits > 0 && lossless(mime) ? " " + bits + "-bit" : "",
+                khz(r), layoutName(ch));
+        Log.i(TAG, "format: " + of + " -> " + format + ", encoding " + enc + ", mask " + mask);
+    }
+
+    // ---------------------------------------------------------------- diagnostics (shown on the Playing tab, and in the log)
+    private volatile long framesIn = 0;
+    private volatile float peakIn = 0, peakOut = 0;
+    private volatile long lastLog = 0;
+
+    /** One line about what the decode thread is doing. */
+    String diag() {
+        AudioTrack tr = track;
+        String st = tr == null ? "no output" : tr.getPlayState() == AudioTrack.PLAYSTATE_PLAYING ? "output playing"
+                  : tr.getPlayState() == AudioTrack.PLAYSTATE_PAUSED ? "output paused" : "output stopped";
+        long head = 0;
+        try { if (tr != null) head = tr.getPlaybackHeadPosition() & 0xffffffffL; } catch (RuntimeException ignored) { }
+        return String.format(Locale.UK, "%s, %d Hz, %d ch; decoded %.1f s, in %s, out %s; played %.1f s",
+                st, rate, channels, rate > 0 ? framesIn / (double) rate : 0, db(peakIn), db(peakOut), rate > 0 ? head / (double) rate : 0);
+    }
+
+    private static String db(float p) { return p <= 1e-6f ? "silent" : String.format(Locale.UK, "%.0f dBFS", 20 * Math.log10(p)); }
 
     private AudioTrack openTrack(int r) {
         AudioFormat f = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(r)

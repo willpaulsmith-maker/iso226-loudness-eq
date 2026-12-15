@@ -239,7 +239,7 @@ public class MainActivity extends Activity {
         String f = s.format();
         boolean virt = prefs.getBoolean(Prefs.VIRT, true);
         String how = !virt ? "virtualiser off" : s.surround() ? "each channel a speaker in the room" : "virtual speakers";
-        npFormat.setText(f.isEmpty() ? "" : f + " · " + how);
+        npFormat.setText((f.isEmpty() ? "" : f + " · " + how) + "\n" + s.diag());
         long d = s.duration(), p = s.position();
         if (!dragging) {
             npSeek.setMax((int) Math.max(1, d));
