@@ -84,7 +84,7 @@ s = []
 
 # ---------------------------------------------------------------- cover / overview
 s += [Spacer(1, 18 * mm), P("ISO 226 Loudness Compensation", title),
-      P("User manual for ISO226Loudness.exe version 28 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
+      P("User manual for ISO226Loudness.exe version 29 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
 s.append(P("1. What it does", h1))
 s.append(P("Human hearing is not equally sensitive at all frequencies, and the difference grows as the volume drops. "
            "At low listening levels the ear loses bass and, to a lesser extent, extreme treble, so music sounds thin. "

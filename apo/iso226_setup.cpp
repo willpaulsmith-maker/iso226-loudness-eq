@@ -622,7 +622,7 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"28"
+#define APP_VERSION L"29"
 static HWND g_tab, g_about, g_manual;
 
 // The user manual: the copy the installer puts beside the program, else the one on GitHub.
@@ -1010,8 +1010,14 @@ static void Layout(HWND h) {
     busy = false;
     const int W = std::max((int)c.right, minW), H = std::max((int)c.bottom, minH);
     const int ox = -g_sx, oy = -g_sy;
+    // v29: all moves in one batch, without copying the controls' old pixels (SWP_NOCOPYBITS), then one repaint of the
+    // window and every control. Copying the bits left squashed, half-drawn lines when scrolling back over controls
+    // that had been partly off-screen.
+    HDWP dw = BeginDeferWindowPos(48);
     auto P = [&](HWND w, int x, int y, int cx, int cy) {
-        SetWindowPos(w, nullptr, x + ox, y + oy, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        const UINT f = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
+        if (dw) dw = DeferWindowPos(dw, w, nullptr, x + ox, y + oy, cx, cy, f);
+        if (!dw) SetWindowPos(w, nullptr, x + ox, y + oy, cx, cy, f);   // (a failed batch: move one by one)
     };
     const int m = (int)(10 * g_s), rowH = (int)(32 * g_s), chkH = (int)(22 * g_s), btnH = (int)(28 * g_s), stH = (int)(22 * g_s);
     const int lblH = (int)(20 * g_s);
@@ -1062,7 +1068,8 @@ static void Layout(HWND h) {
     }
     y += btnH + m;
     P(g_status, m, y, W - 2 * m, stH);
-    InvalidateRect(h, nullptr, TRUE);
+    if (dw) EndDeferWindowPos(dw);
+    RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
