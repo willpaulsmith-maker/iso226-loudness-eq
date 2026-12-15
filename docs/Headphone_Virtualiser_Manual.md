@@ -35,6 +35,10 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
 
 ## Settings
 
+![Switching on, and the graph](img/android/hpv-top.png)
+![The modelled room](img/android/hpv-modelled.png)
+![The measured room (BRIR)](img/android/hpv-measured.png)
+
 - **On**: starts processing (allow audio capture the first time). The status line says which apps are being
   processed and which play **unprocessed** because they don't allow capture (Spotify and Chrome, for example);
   those keep playing as they always did.
@@ -82,6 +86,10 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
 - The **graph** shows the tone controls: loudness + bass (red) and the Vinyl tone (blue).
 
 Nothing ever goes above −1 dBFS: a limiter at the end turns peaks down smoothly.
+
+![Loudness, following the volume buttons](img/android/hpv-loudness.png)
+![Vinyl feel](img/android/hpv-vinyl.png)
+![About](img/android/hpv-about.png)
 
 ## Good to know
 

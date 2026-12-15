@@ -6,7 +6,13 @@ mkdir -p "$OUT"
 D=$(mktemp -d)
 W=$(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p'); set -- $W; SW=${1:-1080}; SH=${2:-2400}
 UI=""
-dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; UI=$(adb shell cat /sdcard/ui.xml); }
+dump() {   # (a failed dump leaves the old file behind: remove it first, and try again)
+  for k in 1 2 3; do
+    adb shell rm -f /sdcard/ui.xml; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    UI=$(adb shell cat /sdcard/ui.xml 2>/dev/null); case "$UI" in *"<hierarchy"*) return 0;; esac; sleep 1
+  done
+  echo "  (couldn't read the screen)"; UI=""
+}
 bounds() { echo "$UI" | tr '>' '\n' | grep -m1 -F "text=\"$1" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p'; }
 tap() {   # tap the first label starting with $1
   local label="$1" b
@@ -86,7 +92,7 @@ for a in 0 1 2 3 4 5; do
 done
 for n in $(seq 0 11); do
   a=$((n % 6)); f=$((110 + n * 15))
-  ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=$f:d=200,volume=0.05" -ac 2 -ar 44100 -sample_fmt s16 -c:a flac "$D/t.flac"
+  ffmpeg -nostdin -y -loglevel error -f lavfi -i "sine=f=$f:d=200,volume=0.05" -ac 2 -ar 44100 -sample_fmt s16 -c:a flac "$D/t.flac"
   ffmpeg -nostdin -loglevel error -i "$D/t.flac" -i "$D/cover$a.jpg" -map 0 -map 1 -c copy -disposition:v attached_pic \
     -metadata title="${titles[$n]}" -metadata artist="${artists[$a]}" -metadata album="${albums[$a]}" \
     -metadata track=$((n / 6 + 1)) "$D/lib/$(printf %02d $n).flac"
@@ -100,6 +106,8 @@ launch $P
 tap "Library"; sleep 2; tap "Phone's music"; sleep 3; shot player-library
 tap "Harbour Lights"; sleep 4
 tap "Playing"; sleep 3; shot player-playing
+# the rest without playback (a playing screen keeps changing, which upsets the screen reader)
+adb shell am force-stop $P; launch $P
 tap "Sound"; sleep 1; shot player-sound
 tap "Measured: full"; sleep 2; alive $P "after Measured"; scroll_to "Headphone virtualiser"; shot player-measured
 tap "Modelled: a head"; sleep 3; alive $P "after Modelled"

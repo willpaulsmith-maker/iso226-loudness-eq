@@ -24,6 +24,10 @@ diagnostics (decoded and played time, input and output level) to help if somethi
 
 ## Tabs
 
+![Playing](img/android/player-playing.png)
+![Library](img/android/player-library.png)
+![Sound: the virtualiser](img/android/player-sound.png)
+
 - **Playing**: album art, title, artist and album, the format, a seek bar, previous / play-pause / next, and quick
   controls for the virtualiser, the room model (modelled or measured) and the room size. Album art comes from the file itself, else the album's picture in the
   phone's library, else a cover image in the file's folder (cover, folder, front, album or albumart .jpg/.png, else any
@@ -53,6 +57,8 @@ diagnostics (decoded and played time, input and output level) to help if somethi
 
 ## The measured room (BRIR) (1.5)
 
+![Room model ▸ Measured](img/android/player-measured.png)
+
 A BRIR (binaural room impulse response) is what a real room and a real head did to the sound of one loudspeaker, at
 each ear: the direct sound with the ear's own cues, every reflection and the whole reverb. With **Room model ▸
 Measured**, each speaker is convolved with its pair of responses, so you hear that room rather than a model of one.
@@ -75,6 +81,13 @@ Measured**, each speaker is convolved with its pair of responses, so you hear th
 - **Room level** scales everything after the first 2.5 ms (the direct sound): 0 % leaves just the speakers.
 - It delays the sound by about 21 ms (43 ms above 50 kHz), which you won't notice in a music player. It uses more
   processing than the modelled room, most with 5.1/7.1 at 96 kHz, but still a small part of a phone's power.
+
+## More of the Sound tab, and About
+
+![Loudness](img/android/player-loudness.png)
+![Vinyl feel](img/android/player-vinyl.png)
+![Decoder](img/android/player-decoder.png)
+![About](img/android/player-about.png)
 
 ## Playback
 

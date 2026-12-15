@@ -10,6 +10,10 @@ your browser or file manager when Android asks.
 
 ## Settings tab
 
+![The filter switch, the graph and the listening level](img/android/loud-settings.png)
+![The curve](img/android/loud-curve.png)
+![Treble above 12.5 kHz, and Vinyl](img/android/loud-vinyl.png)
+
 - **Loudness filter on**: starts the filter. It keeps running in the background with a notification.
   The status line under it says what it is doing; the graph shows the filter (solid line) and, when Vinyl
   is on, its tone.
@@ -40,6 +44,8 @@ phone's own sound effects, if it has an option for them) if the filter has no ef
 
 ## Car edition (for Android Auto)
 
+![The Car edition's Android Auto settings](img/android/car-auto.png)
+
 **Download:** [bin/ISO226Loudness-Android-Car.apk](../bin/ISO226Loudness-Android-Car.apk). A separate app, *ISO 226
 Loudness Car*, built from the same code: it installs alongside the standard one (use one or the other, not both at
 once, as only one can process the sound). Everything above works the same, plus:
@@ -64,5 +70,7 @@ once, as only one can process the sound). Everything above works the same, plus:
   on the car's display.
 
 ## About tab
+
+![About](img/android/loud-about.png)
 
 The version number, and **Open the user manual**, which opens this page.
