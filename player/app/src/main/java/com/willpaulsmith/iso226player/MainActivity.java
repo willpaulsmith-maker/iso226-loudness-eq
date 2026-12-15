@@ -437,11 +437,12 @@ public class MainActivity extends Activity {
         note(col, "Nothing ever goes above -1 dBFS: a limiter at the end turns peaks down smoothly.");
 
         heading(col, "Decoder");
-        radio(col, Prefs.DECODER, 0, "Android's, and FFmpeg for what Android can't play", "Always FFmpeg");
+        radio(col, Prefs.DECODER, 0, "FFmpeg, and Android's for what FFmpeg can't play (best: full 24-bit)",
+                "Android's, and FFmpeg for what Android can't play");
         note(col, FFDecoder.available
-                ? "FFmpeg plays DSD (DSF, DFF), APE, WavPack, ALAC, TrueHD, DTS, WMA, Musepack, TAK and more, and reads their tags and "
-                  + "cover art. Always FFmpeg is worth a try if a file plays silently or wrongly with Android's decoders. Takes "
-                  + "effect from the next track."
+                ? "FFmpeg plays everything Android does at full resolution (Android's own decoders give 16-bit), plus DSD (DSF, "
+                  + "DFF), APE, WavPack, TrueHD, DTS, WMA, Musepack, TAK and more, and reads their tags and cover art. Takes "
+                  + "effect from the next track. The Playing tab says which decoder is in use."
                 : "FFmpeg isn't in this build.");
         showGroups();
         sv.setVisibility(View.GONE);

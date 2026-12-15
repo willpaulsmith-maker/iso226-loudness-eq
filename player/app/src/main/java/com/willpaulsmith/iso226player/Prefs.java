@@ -9,7 +9,7 @@ import android.media.AudioManager;
 final class Prefs {
     private Prefs() {}
 
-    static final String DECODER = "decoder";           // 0 Android (FFmpeg when it can't), 1 always FFmpeg
+    static final String DECODER = "decoder";           // 0 FFmpeg first (Android's when FFmpeg can't), 1 Android's first
     static final String LAST_FOLDER = "last_folder";   // a folder opened with Open folder (persisted permission)
     static final String ORDER = "order";               // library order: 0 album, 1 artist, 2 title
     // virtualiser

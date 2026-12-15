@@ -55,15 +55,15 @@ final class PlayerEngine {
     private volatile int[] hp, loud;
     private volatile float volDb;
     private volatile boolean settingsDirty = true;
-    private volatile boolean useFfmpeg = false;
+    private volatile boolean ffmpegFirst = true;
 
     PlayerEngine(Context c, Listener l) { ctx = c.getApplicationContext(); listener = l; }
 
-    void settings(int[] hp, int[] loud, float volumeDb, boolean alwaysFfmpeg) {
+    void settings(int[] hp, int[] loud, float volumeDb, boolean ffmpegFirst) {
         this.hp = hp;
         this.loud = loud;
         this.volDb = volumeDb;
-        this.useFfmpeg = alwaysFfmpeg;
+        this.ffmpegFirst = ffmpegFirst;
         settingsDirty = true;
     }
 
@@ -128,20 +128,17 @@ final class PlayerEngine {
     private void run(Track t) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         try {
-            boolean done = false;
-            if (!useFfmpeg || !FFDecoder.available) {
-                try {
-                    runAndroid(t);
-                    done = true;
-                } catch (Interrupted e) {
-                    done = true;
-                } catch (Throwable e) {
-                    Log.w(TAG, "Android's decoder: " + e);
-                    // nothing played yet and FFmpeg is here: let it try
-                    if (framesIn > 0 || !FFDecoder.available || stop) throw e;
-                }
+            // the chosen decoder first; if it can't play the file (before anything is heard), the other one
+            boolean ff = ffmpegFirst && FFDecoder.available;
+            try {
+                if (ff) runFfmpeg(t); else runAndroid(t);
+            } catch (Interrupted e) {
+                throw e;
+            } catch (Throwable e) {
+                Log.w(TAG, (ff ? "FFmpeg" : "Android's decoder") + ": " + e);
+                if (framesIn > 0 || stop || (!ff && !FFDecoder.available)) throw e;
+                if (ff) runAndroid(t); else runFfmpeg(t);
             }
-            if (!done && !stop) runFfmpeg(t);
         } catch (Interrupted ignored) {
         } catch (Throwable e) {
             Log.e(TAG, "playback", e);
@@ -175,7 +172,8 @@ final class PlayerEngine {
             int bits = in.containsKey("bits-per-sample") ? in.getInteger("bits-per-sample")
                      : in.containsKey(MediaFormat.KEY_PCM_ENCODING) ? bitsOf(in.getInteger(MediaFormat.KEY_PCM_ENCODING)) : 0;
             codec = MediaCodec.createDecoderByType(mime);
-            in.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);   // float out where the decoder can
+            // (no float request: Android's FLAC and raw PCM decoders said they gave float but sent integers, which
+            //  played as silence; the output format below says what really comes)
             codec.configure(in, null, null, 0);
             codec.start();
             decoder = "Android";
@@ -340,7 +338,11 @@ final class PlayerEngine {
         int samples = frames * channels;
         if (fout.length < frames * 2) fout = new float[frames * 2];
         float pi = 0, po = 0;
-        for (int k = 0; k < samples; k++) pi = Math.max(pi, Math.abs(fin[k]));
+        for (int k = 0; k < samples; k++) {
+            float v = fin[k];
+            if (v != v || v > 64f || v < -64f) { fin[k] = 0f; continue; }   // garbage from a decoder: keep it out
+            pi = Math.max(pi, Math.abs(v));
+        }
         Native.processLayout(engine, fin, channels, mask, fout, frames);
         for (int k = 0; k < frames * 2; k++) po = Math.max(po, Math.abs(fout[k]));
         if (channels > 2 && Native.surroundSeen(engine)) surround = true;

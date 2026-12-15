@@ -203,7 +203,7 @@ public class PlaybackService extends Service {
 
     void pushSettings() {
         lastVol = Prefs.volumeDb(this);
-        engine.settings(Prefs.virt(this), Prefs.loudness(this), lastVol, prefs.getInt(Prefs.DECODER, 0) == 1);
+        engine.settings(Prefs.virt(this), Prefs.loudness(this), lastVol, prefs.getInt(Prefs.DECODER, 0) == 0);
     }
 
     // ---------------------------------------------------------------- media session and notification
