@@ -26,6 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+          cache-read-only: false   # the android branch isn't the default branch: keep the downloads (Maven Central rate-limits)
       - name: Signing key
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
