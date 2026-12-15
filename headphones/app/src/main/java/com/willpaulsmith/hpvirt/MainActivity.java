@@ -145,6 +145,12 @@ public class MainActivity extends Activity {
         graph = new GraphView(this, status.getCurrentTextColor());
         col.addView(graph);
 
+        // ---- block size
+        heading(col, "Block size");
+        radio(col, Prefs.BLOCK, 1, "10 ms (the least delay)", "20 ms (recommended)", "40 ms (if you still hear dropouts)");
+        note(col, "How much sound is processed at a time. Bigger blocks keep the sound going when the phone is briefly busy, "
+                + "at the cost of a little more delay (about three blocks in all). The status line counts any dropouts.");
+
         // ---- virtualiser
         heading(col, "Headphone virtualisation");
         Switch virt = addSwitch(col, "Virtual speakers in a room", Prefs.VIRT, true);

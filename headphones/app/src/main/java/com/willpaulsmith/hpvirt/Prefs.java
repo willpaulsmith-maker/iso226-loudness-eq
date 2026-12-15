@@ -12,6 +12,8 @@ final class Prefs {
     static final String ON = "on";
     // virtualiser
     static final String VIRT = "virt";
+    static final String BLOCK = "block";             // processing block: 0 = 10 ms, 1 = 20 ms, 2 = 40 ms
+    static int blockMs(android.content.Context c) { int b = get(c).getInt(BLOCK, 1); return b == 0 ? 10 : b == 2 ? 40 : 20; }
     static final String ROOM = "room";               // 0 small, 1 medium, 2 large
     static final String ROOM_PCT = "room_pct";
     static final String BASS = "bass";               // dB, -12..12

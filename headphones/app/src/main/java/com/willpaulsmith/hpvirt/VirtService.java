@@ -40,7 +40,7 @@ public class VirtService extends Service {
     static volatile String status = "Off";
 
     private MediaProjection projection;
-    private Thread worker;
+    private volatile Thread worker;
     private volatile boolean stop;
     private long engine;
     private Sessions sessions;
@@ -49,6 +49,7 @@ public class VirtService extends Service {
     private SharedPreferences prefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener prefsChanged = (s, k) -> {
         if (Prefs.BRIR_URI.equals(k)) new Thread(this::loadBrir, "hpv-brir").start();
+        if (Prefs.BLOCK.equals(k)) new Thread(this::restartAudio, "hpv-restart").start();
         push();
     };
     private final Object engineLock = new Object();   // the engine isn't freed while a BRIR set goes in
@@ -134,6 +135,21 @@ public class VirtService extends Service {
         Native.set(e, Prefs.virt(this), Prefs.loudness(this), volDb);
     }
 
+    private volatile int runFs;
+
+    /** A new block size: stop the audio thread and start it again with the new buffers (the engine stays). */
+    private synchronized void restartAudio() {
+        if (worker == null || engine == 0 || !running) return;
+        stop = true;
+        try { worker.join(2000); } catch (InterruptedException ignored) { }
+        if (engine == 0 || !running) return;
+        stop = false;
+        final int fs = runFs;
+        worker = new Thread(() -> run(fs), "hpv-audio");
+        worker.setPriority(Thread.MAX_PRIORITY);
+        worker.start();
+    }
+
     private void start() {
         AudioManager am = getSystemService(AudioManager.class);
         int rate = 48000;
@@ -142,6 +158,7 @@ public class VirtService extends Service {
             if (r != null) rate = Math.max(44100, Math.min(48000, Integer.parseInt(r)));
         } catch (RuntimeException ignored) { }
         final int fs = rate;
+        runFs = fs;
         engine = Native.create(fs);
         volDb = Prefs.volumeDb(this);
         loadBrir();   // before the settings, so a measured room starts with its set (a built-in load takes ~50 ms)
@@ -175,7 +192,7 @@ public class VirtService extends Service {
                 if (ch == 2) fb.setChannelMask(AudioFormat.CHANNEL_IN_STEREO);
                 else fb.setChannelIndexMask((1 << ch) - 1);
                 rec = new AudioRecord.Builder().setAudioFormat(fb.build())
-                        .setBufferSizeInBytes(frames * ch * 4 * 8)
+                        .setBufferSizeInBytes(Math.max(frames * 8, fs / 5) * ch * 4)   // 8 blocks, at least 200 ms
                         .setAudioPlaybackCaptureConfig(cfg).build();
                 if (rec.getState() != AudioRecord.STATE_INITIALIZED || rec.getChannelCount() != ch)
                     throw new IllegalStateException("not initialised with " + ch + " channels");
@@ -195,7 +212,8 @@ public class VirtService extends Service {
 
     private void run(int fs) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-        final int frames = 480 * fs / 48000;   // 10 ms
+        final int ms = Prefs.blockMs(this);
+        final int frames = fs * ms / 1000;
         AudioRecord rec = null;
         AudioTrack track = null;
         try {
@@ -212,9 +230,15 @@ public class VirtService extends Service {
             int trMin = AudioTrack.getMinBufferSize(fs, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
             track = new AudioTrack.Builder().setAudioAttributes(attr).setAudioFormat(outFmt)
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(Math.max(trMin, frames * 8 * 4))
+                    .setBufferSizeInBytes(Math.max(trMin * 2, frames * 6 * 8))   // 6 blocks
                     .build();
+            // a cushion of two blocks of silence first: the phone being briefly busy then doesn't run it dry
+            float[] pad = new float[frames * 2 * 2];
+            track.write(pad, 0, pad.length, AudioTrack.WRITE_BLOCKING);
             track.play();
+            underruns0 = track.getUnderrunCount();
+            outTrack = track;
+            Log.i(TAG, "block " + ms + " ms (" + frames + " frames), output buffer " + track.getBufferSizeInFrames() + " frames");
             status = "On";
             float[] in = new float[frames * ch], out = new float[frames * 2];
             int have = 0;   // samples in `in`
@@ -239,17 +263,30 @@ public class VirtService extends Service {
             main.post(this::stopSelf);
         } finally {
             if (rec != null) { try { rec.stop(); } catch (RuntimeException ignored) { } rec.release(); }
+            outTrack = null;
             if (track != null) { try { track.stop(); } catch (RuntimeException ignored) { } track.release(); }
             captureChannels = 0;
         }
     }
+
+    private volatile AudioTrack outTrack;
+    private volatile int underruns0;
 
     private void updateStatus() {
         if (!running || !status.startsWith("On")) return;
         StringBuilder sb = new StringBuilder("On");
         int ch = captureChannels;
         sb.append(ch == 8 ? " (7.1 capture" : ch == 6 ? " (5.1 capture" : " (stereo capture");
-        sb.append(ch > 2 && System.currentTimeMillis() < surroundUntil ? ", surround sound playing)" : ")");
+        sb.append(ch > 2 && System.currentTimeMillis() < surroundUntil ? ", surround sound playing" : "");
+        sb.append(", ").append(Prefs.blockMs(this)).append(" ms blocks");
+        AudioTrack t = outTrack;
+        if (t != null) {
+            try {
+                int u = t.getUnderrunCount() - underruns0;
+                if (u > 0) sb.append(", ").append(u).append(u == 1 ? " dropout" : " dropouts");
+            } catch (RuntimeException ignored) { }
+        }
+        sb.append(")");
         List<String> apps = sessions.processedApps();
         sb.append(apps.isEmpty() ? " — nothing playing yet" : " — processing " + label(apps));
         List<String> blocked = sessions.blockedApps();

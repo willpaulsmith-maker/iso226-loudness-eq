@@ -1,4 +1,4 @@
-# Headphone Virtualiser for Android — user manual (version 1.2.1)
+# Headphone Virtualiser for Android — user manual (version 1.2.2)
 
 Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
 plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
@@ -41,7 +41,11 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
 
 - **On**: starts processing (allow audio capture the first time). The status line says which apps are being
   processed and which play **unprocessed** because they don't allow capture (Spotify and Chrome, for example);
-  those keep playing as they always did.
+  those keep playing as they always did. It also shows the block size and counts any dropouts.
+- **Block size** (1.2.2): how much sound is processed at a time: **10 ms** (the least delay), **20 ms**
+  (recommended, the default) or **40 ms** (if you still hear dropouts). Bigger blocks keep the sound going when the
+  phone is briefly busy, at the cost of a little more delay (about three blocks in all). A change takes effect at
+  once.
 - **Headphone virtualisation**
   - **Virtual speakers in a room**: two speakers 30 degrees either side of you. Each ear hears both, with the
     delay and the shading of the head (a spherical-head model), so the sound sits in front of you rather than
