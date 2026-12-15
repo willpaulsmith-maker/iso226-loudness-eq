@@ -135,23 +135,55 @@ public class VirtService extends Service {
         worker.start();
     }
 
+    /** Channels being captured (2, 6 or 8), and whether surround sound has been heard lately. */
+    static volatile int captureChannels = 0;
+    private volatile long surroundUntil = 0;
+
+    /**
+     * Playback capture, asking for 7.1, then 5.1, then stereo: what each phone gives differs. Multichannel is asked for
+     * with a channel index mask, so the channels come in the order apps play them (FL FR FC LFE BL BR [SL SR]); stereo
+     * apps fill only the first two.
+     */
+    private AudioRecord openCapture(int fs, int frames) {
+        AudioPlaybackCaptureConfiguration.Builder cb = new AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN);
+        for (int uid : Sessions.excludedUids(this)) cb.excludeUid(uid);
+        AudioPlaybackCaptureConfiguration cfg = cb.build();
+        for (int ch : new int[] {8, 6, 2}) {
+            AudioRecord rec = null;
+            try {
+                AudioFormat.Builder fb = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(fs);
+                if (ch == 2) fb.setChannelMask(AudioFormat.CHANNEL_IN_STEREO);
+                else fb.setChannelIndexMask((1 << ch) - 1);
+                rec = new AudioRecord.Builder().setAudioFormat(fb.build())
+                        .setBufferSizeInBytes(frames * ch * 4 * 8)
+                        .setAudioPlaybackCaptureConfig(cfg).build();
+                if (rec.getState() != AudioRecord.STATE_INITIALIZED || rec.getChannelCount() != ch)
+                    throw new IllegalStateException("not initialised with " + ch + " channels");
+                rec.startRecording();
+                if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("didn't start");
+                Log.i(TAG, "capturing " + ch + " channels");
+                captureChannels = ch;
+                return rec;
+            } catch (RuntimeException e) {
+                Log.i(TAG, ch + "-channel capture refused: " + e.getMessage());
+                if (rec != null) rec.release();
+                if (ch == 2) throw e;
+            }
+        }
+        throw new IllegalStateException("no capture");
+    }
+
     private void run(int fs) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         final int frames = 480 * fs / 48000;   // 10 ms
         AudioRecord rec = null;
         AudioTrack track = null;
         try {
-            AudioFormat inFmt = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(fs).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
-            AudioPlaybackCaptureConfiguration.Builder cb = new AudioPlaybackCaptureConfiguration.Builder(projection)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN);
-            for (int uid : Sessions.excludedUids(this)) cb.excludeUid(uid);
-            int recMin = AudioRecord.getMinBufferSize(fs, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
-            rec = new AudioRecord.Builder().setAudioFormat(inFmt)
-                    .setBufferSizeInBytes(Math.max(recMin, frames * 8 * 4))
-                    .setAudioPlaybackCaptureConfig(cb.build()).build();
+            rec = openCapture(fs, frames);
+            final int ch = rec.getChannelCount();
 
             AudioFormat outFmt = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .setSampleRate(fs).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build();
@@ -165,15 +197,22 @@ public class VirtService extends Service {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(Math.max(trMin, frames * 8 * 4))
                     .build();
-            rec.startRecording();
             track.play();
             status = "On";
-            float[] buf = new float[frames * 2];
+            float[] in = new float[frames * ch], out = new float[frames * 2];
+            int have = 0;   // samples in `in`
             while (!stop) {
-                int n = rec.read(buf, 0, buf.length, AudioRecord.READ_BLOCKING);
-                if (n <= 0) { if (n < 0) throw new IllegalStateException("capture read error " + n); continue; }
-                Native.process(engine, buf, n / 2);
-                track.write(buf, 0, n, AudioTrack.WRITE_BLOCKING);
+                int n = rec.read(in, have, in.length - have, AudioRecord.READ_BLOCKING);
+                if (n < 0) throw new IllegalStateException("capture read error " + n);
+                have += n;
+                int fr = have / ch;
+                if (fr == 0) continue;
+                Native.processMc(engine, in, ch, out, fr);
+                track.write(out, 0, fr * 2, AudioTrack.WRITE_BLOCKING);
+                int rest = have - fr * ch;   // a partial frame (shouldn't happen): keep it
+                if (rest > 0) System.arraycopy(in, fr * ch, in, 0, rest);
+                have = rest;
+                if (ch > 2 && Native.surroundSeen(engine)) surroundUntil = System.currentTimeMillis() + 3000;
             }
         } catch (Throwable t) {
             Log.e(TAG, "audio thread", t);
@@ -182,12 +221,16 @@ public class VirtService extends Service {
         } finally {
             if (rec != null) { try { rec.stop(); } catch (RuntimeException ignored) { } rec.release(); }
             if (track != null) { try { track.stop(); } catch (RuntimeException ignored) { } track.release(); }
+            captureChannels = 0;
         }
     }
 
     private void updateStatus() {
         if (!running || !status.startsWith("On")) return;
         StringBuilder sb = new StringBuilder("On");
+        int ch = captureChannels;
+        sb.append(ch == 8 ? " (7.1 capture" : ch == 6 ? " (5.1 capture" : " (stereo capture");
+        sb.append(ch > 2 && System.currentTimeMillis() < surroundUntil ? ", surround sound playing)" : ")");
         List<String> apps = sessions.processedApps();
         sb.append(apps.isEmpty() ? " — nothing playing yet" : " — processing " + label(apps));
         List<String> blocked = sessions.blockedApps();

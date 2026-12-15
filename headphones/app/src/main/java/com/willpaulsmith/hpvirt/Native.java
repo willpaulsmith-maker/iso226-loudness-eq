@@ -12,6 +12,10 @@ final class Native {
     /** Interleaved float stereo, in place. */
     static native void process(long h, float[] buf, int frames);
     static native float peak(long h);
+    /** ch interleaved channels in (Android's order: 6 = 5.1, 8 = 7.1), stereo out. */
+    static native void processMc(long h, float[] in, int ch, float[] out, int frames);
+    /** Whether anything but the front pair carried sound since the last call. */
+    static native boolean surroundSeen(long h);
     /** The loudness filter (vinyl = 0) or the Vinyl tone (vinyl = 1) at f[] (filled in), for the graph. */
     static native int loudnessCurve(int[] loud, float volumeDb, int vinyl, double[] f, double[] g);
     static native double bassDb(float db, double f);

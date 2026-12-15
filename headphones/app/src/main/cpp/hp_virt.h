@@ -41,6 +41,14 @@ void hp_free(HPChain *c);
 void hp_set(HPChain *c, const HPSettings *s, const PCLoudness *l);
 // Interleaved float stereo, in place.
 void hp_process(HPChain *c, float *buf, int frames);
+// Any layout in (nch interleaved channels, WAVE channel bits in `mask`, 0 = the usual layout for nch: 6 = 5.1,
+// 8 = 7.1), interleaved stereo out (may be the same buffer only for stereo in). Each channel is a virtual speaker:
+// front pair +-30, centre 0, surrounds +-110 (5.1) or sides +-90 and backs +-135 (7.1); the LFE goes to both
+// ears. With virtualisation off, more than two channels are downmixed (centre and surrounds at -3 dB).
+void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *out, int frames);
+uint64_t hp_default_mask(int nch);
+// Whether anything but the front pair carried sound since the last call (real surround content).
+int hp_surround_seen(HPChain *c);
 // Output peak since the last call (linear), and whether the limiter acted.
 float hp_peak(HPChain *c, int *limited);
 

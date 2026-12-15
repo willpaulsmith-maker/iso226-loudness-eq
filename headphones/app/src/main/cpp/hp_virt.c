@@ -13,13 +13,13 @@
 #define NIMG 6            // first-order image sources per speaker
 #define NTAP (1 + NIMG)   // direct + images
 #define NFDN 8
+#define MAXSPK 8          // input channels (7.1)
 #define FADE 4096         // crossfade between designs (samples; ~85 ms at 48 kHz)
 #define SUB 256           // sub-block for parameter ramps
 #define NEQ 17            // centre-flattening bands, half an octave apart from 50 Hz
 
 static const double HEAD_A = 0.0875;   // head radius (m)
 static const double SOUND_C = 343.0;   // speed of sound (m/s)
-static const double SPK_AZ = 30.0;     // speakers at +-30 degrees
 
 // ------------------------------------------------------------------ rooms
 typedef struct {
@@ -110,14 +110,87 @@ static double bq_mag_db(const BQ *q, double f, double fs) {
 }
 
 // ------------------------------------------------------------------ one design of the virtualiser
+// ------------------------------------------------------------------ speakers from the channel layout
+// Channel bits as WAVE / FFmpeg: FL 0x1, FR 0x2, FC 0x4, LFE 0x8, BL 0x10, BR 0x20, FLC 0x40, FRC 0x80,
+// BC 0x100, SL 0x200, SR 0x400. Channels are interleaved in bit order.
+uint64_t hp_default_mask(int ch) {
+    switch (ch) {
+    case 1: return 0x4;
+    case 2: return 0x3;
+    case 3: return 0x7;
+    case 4: return 0x33;
+    case 5: return 0x37;
+    case 6: return 0x3F;          // 5.1 (back surrounds, as Android's CHANNEL_OUT_5POINT1)
+    case 7: return 0x13F;
+    case 8: return 0x63F;         // 7.1
+    default: return 0x3;
+    }
+}
+
 typedef struct {
-    int on;                 // 0: identity (plain stereo)
+    int n;                  // speakers (LFE excluded)
+    int chan[MAXSPK];       // input channel of each speaker
+    double az[MAXSPK];      // azimuth (degrees, + right)
+    int lfe;                // input channel of the LFE, -1 if none
+    int fl, fr;             // speaker index of front left / right, -1 if none
+} Layout;
+
+static Layout layout_of(uint64_t mask, int ch) {
+    Layout L;
+    memset(&L, 0, sizeof L);
+    L.lfe = L.fl = L.fr = -1;
+    if (!mask) mask = hp_default_mask(ch);
+    int sides = (mask & 0x600) == 0x600, backs = (mask & 0x30) == 0x30;
+    int idx = 0;
+    for (int b = 0; b < 64 && idx < ch; b++) {
+        uint64_t bit = 1ULL << b;
+        if (!(mask & bit)) continue;
+        int c = idx++;
+        double az;
+        switch (bit) {
+        case 0x1: az = -30; break;
+        case 0x2: az = 30; break;
+        case 0x4: az = 0; break;
+        case 0x8: L.lfe = c; continue;
+        case 0x10: az = sides ? -135 : -110; break;
+        case 0x20: az = sides ? 135 : 110; break;
+        case 0x40: az = -15; break;
+        case 0x80: az = 15; break;
+        case 0x100: az = 180; break;
+        case 0x200: az = backs ? -90 : -110; break;
+        case 0x400: az = backs ? 90 : 110; break;
+        default: continue;   // heights etc.: not placed
+        }
+        if (L.n >= MAXSPK) continue;
+        if (bit == 0x1) L.fl = L.n;
+        if (bit == 0x2) L.fr = L.n;
+        L.chan[L.n] = c;
+        L.az[L.n] = az;
+        L.n++;
+    }
+    return L;
+}
+
+// ------------------------------------------------------------------ one design of the virtualiser
+typedef struct {
+    int on;                 // 0: no virtualisation (identity for stereo, a standard downmix for more)
+    int identity;
     double fs;
+    int nch;                // input channels this design expects
+    Layout lay;
+    float dmL[MAXSPK + 1], dmR[MAXSPK + 1];   // downmix (off) per input channel
+    float lfe_gain;
     int mask, wp;
-    float *raw[2], *lp[2];  // per speaker: the input, and a copy with the walls' top-end loss
-    float lpz[2], lpa;
-    Tap tap[2][NTAP][2];    // [speaker][direct, images][ear]
-    int ntap;               // 1 = direct only (room level 0)
+    float *raw[MAXSPK], *lp[MAXSPK];  // per speaker: the input, and a copy with the walls' top-end loss
+    float lpz[MAXSPK], lpa;
+    Tap tap[MAXSPK][NTAP][2];         // [speaker][direct, images][ear]
+    int ntap;                         // 1 = direct only (room level 0)
+    // per speaker: an equaliser so every speaker has the front speakers' tone (not for the front pair)
+    int pre_on[MAXSPK];
+    BQ pre[MAXSPK][NEQ];
+    double prez[MAXSPK][NEQ][2];
+    float pre_g[MAXSPK];
+    float side[MAXSPK];               // into the reverb: -1 left lines, +1 right, 0 both
     // late reverb
     int rev;
     float *fd[NFDN];
@@ -136,7 +209,7 @@ typedef struct {
 
 static void virt_free(Virt *v) {
     if (!v) return;
-    for (int s = 0; s < 2; s++) { free(v->raw[s]); free(v->lp[s]); }
+    for (int s = 0; s < MAXSPK; s++) { free(v->raw[s]); free(v->lp[s]); }
     for (int k = 0; k < NFDN; k++) free(v->fd[k]);
     free(v);
 }
@@ -190,85 +263,45 @@ static inline void fdn_step(Virt *v, float inL, float inR, float *oL, float *oR)
     *oR = r * nrm;
 }
 
-static Virt *virt_design(double fs, const HPSettings *s) {
-    Virt *v = calloc(1, sizeof(Virt));
-    if (!v) return NULL;
-    v->fs = fs;
-    v->on = s->virt != 0;
-    if (!v->on) return v;
-    const Room *R = &ROOMS[s->room < 0 ? 0 : s->room > 2 ? 2 : s->room];
-    double lvl = (s->room_pct < 0 ? 0 : s->room_pct > 100 ? 100 : s->room_pct) / 100.0;
-
-    int size = 1;
-    while (size < (int)(0.25 * fs)) size <<= 1;
-    v->mask = size - 1;
-    for (int k = 0; k < 2; k++) {
-        v->raw[k] = calloc(size, sizeof(float));
-        v->lp[k] = calloc(size, sizeof(float));
-        if (!v->raw[k] || !v->lp[k]) { virt_free(v); return NULL; }
+// The complex response (direct + early) of speaker sp at an ear, at angular frequency w.
+static void ear_resp(const Virt *v, int sp, int ear, double w, double *ore, double *oim) {
+    double pr = 1 - (1 - v->lpa) * cos(w), pi = (1 - v->lpa) * sin(w);
+    double lpr = v->lpa * pr / (pr * pr + pi * pi), lpi = -v->lpa * pi / (pr * pr + pi * pi);
+    double re = 0, im = 0;
+    for (int i = 0; i < v->ntap; i++) {
+        const Tap *t = &v->tap[sp][i][ear];
+        double nr = t->b0 + t->b1 * cos(w), ni = -t->b1 * sin(w);
+        double dr = 1 + t->a1 * cos(w), di = -t->a1 * sin(w);
+        double hr = (nr * dr + ni * di) / (dr * dr + di * di), hi = (ni * dr - nr * di) / (dr * dr + di * di);
+        if (i > 0) { double a = hr * lpr - hi * lpi; hi = hr * lpi + hi * lpr; hr = a; }
+        double ph = -w * t->delay;
+        re += t->gain * (hr * cos(ph) - hi * sin(ph));
+        im += t->gain * (hr * sin(ph) + hi * cos(ph));
     }
-    v->lpa = (float)(1.0 - exp(-2.0 * M_PI * R->wall_lp / fs));
+    *ore = re;
+    *oim = im;
+}
 
-    // geometry: listener and the two speakers at ear height (1.2 m)
-    double lx = R->W / 2, ly = R->L * R->ypos, lz = 1.2;
-    double maxdel = 0;
-    v->ntap = lvl > 0 ? NTAP : 1;
-    double refl = sqrt(1.0 - R->absorb) * lvl;
-    for (int sp = 0; sp < 2; sp++) {
-        double az = (sp ? 1 : -1) * SPK_AZ * M_PI / 180.0;
-        double sx = lx + R->dist * sin(az), sy = ly + R->dist * cos(az), sz = lz;
-        double img[NTAP][3] = {{sx, sy, sz},
-                               {-sx, sy, sz}, {2 * R->W - sx, sy, sz},
-                               {sx, -sy, sz}, {sx, 2 * R->L - sy, sz},
-                               {sx, sy, -sz}, {sx, sy, 2 * R->H - sz}};
-        for (int i = 0; i < NTAP; i++) {
-            double vx = img[i][0] - lx, vy = img[i][1] - ly, vz = img[i][2] - lz;
-            double r = sqrt(vx * vx + vy * vy + vz * vz);
-            double iaz = atan2(vx, vy);
-            double del = (r - R->dist) / SOUND_C;
-            double g = i == 0 ? 1.0 : (R->dist / r) * refl;
-            if (i > 0 && del > maxdel) maxdel = del;
-            for (int e = 0; e < 2; e++) set_tap(&v->tap[sp][i][e], fs, del, g, ear_theta(iaz, e));
-        }
-    }
+// The fitting grid: 40 Hz up, 1/36 octave; the equaliser bands, half an octave apart from 50 Hz.
+enum { NG = 360 };
+static double grid_f(int g) { return 40.0 * pow(2.0, g / 36.0); }
 
-    // a centred mono signal (direct + early) at the left ear: its response, smoothed to 1/3 octave, is
-    // flattened by NEQ peaking bands (fitted by a few rounds of correction) and levelled to 0 dB in the mids
-    enum { NG = 360 };
-    static double gf[NG];
-    double raw_db[NG], sm[NG];
-    for (int g = 0; g < NG; g++) {
-        double f = 40.0 * pow(2.0, g / 36.0);   // 40 Hz .. ~41 kHz in 1/36 octave steps
-        gf[g] = f;
-        if (f >= 0.45 * fs) { raw_db[g] = raw_db[g > 0 ? g - 1 : 0]; continue; }
-        double w = 2 * M_PI * f / fs, re = 0, im = 0;
-        double pr = 1 - (1 - v->lpa) * cos(w), pi = (1 - v->lpa) * sin(w);
-        double lpr = v->lpa * pr / (pr * pr + pi * pi), lpi = -v->lpa * pi / (pr * pr + pi * pi);
-        for (int sp = 0; sp < 2; sp++)
-            for (int i = 0; i < v->ntap; i++) {
-                const Tap *t = &v->tap[sp][i][0];
-                double nr = t->b0 + t->b1 * cos(w), ni = -t->b1 * sin(w);
-                double dr = 1 + t->a1 * cos(w), di = -t->a1 * sin(w);
-                double hr = (nr * dr + ni * di) / (dr * dr + di * di), hi = (ni * dr - nr * di) / (dr * dr + di * di);
-                if (i > 0) { double a = hr * lpr - hi * lpi; hi = hr * lpi + hi * lpr; hr = a; }
-                double ph = -w * t->delay;
-                re += t->gain * (hr * cos(ph) - hi * sin(ph));
-                im += t->gain * (hr * sin(ph) + hi * cos(ph));
-            }
-        raw_db[g] = 10 * log10(re * re + im * im + 1e-20);
-    }
-    double mid = 0;
+static void smooth_third(const double *db, double *out, double fs, double *mid) {
+    double m = 0;
     int nm = 0;
-    for (int g = 0; g < NG; g++) {   // 1/3 octave smoothing (+-6 steps), in power
+    for (int g = 0; g < NG; g++) {
         double e = 0;
         int k = 0;
         for (int h = g - 6; h <= g + 6; h++)
-            if (h >= 0 && h < NG) { e += pow(10.0, raw_db[h] / 10.0); k++; }
-        sm[g] = 10 * log10(e / k);
-        if (gf[g] >= 200 && gf[g] <= 800) { mid += sm[g]; nm++; }
+            if (h >= 0 && h < NG && grid_f(h) < 0.45 * fs) { e += pow(10.0, db[h] / 10.0); k++; }
+        out[g] = k ? 10 * log10(e / k) : 0;
+        if (grid_f(g) >= 200 && grid_f(g) <= 800) { m += out[g]; nm++; }
     }
-    mid /= nm;
-    v->neq = NEQ;
+    *mid = m / nm;
+}
+
+// NEQ peaking bands whose sum follows want_db (dB on the grid; 0 = no change), by rounds of correction.
+static void fit_bands(const double *want_db, double fs, BQ *eq) {
     double eg[NEQ], ef[NEQ];
     int eidx[NEQ];
     for (int k = 0; k < NEQ; k++) {
@@ -277,20 +310,134 @@ static Virt *virt_design(double fs, const HPSettings *s) {
         eidx[k] = (int)lround(36.0 * log2(ef[k] / 40.0));
         if (ef[k] >= 0.42 * fs) ef[k] = 0;   // above what this rate can carry: unused
     }
-    for (int round = 0; round < 8; round++) {
+    for (int round = 0; round < 8; round++)
         for (int k = 0; k < NEQ; k++) {
             if (ef[k] == 0) continue;
-            double tot = sm[eidx[k]] - mid;
+            double tot = -want_db[eidx[k]];
             for (int j = 0; j < NEQ; j++)
                 if (ef[j] > 0) { BQ q = peak(ef[j], fs, eg[j], 2.13); tot += bq_mag_db(&q, ef[k], fs); }
             eg[k] -= 0.7 * tot;
             if (eg[k] > 8) eg[k] = 8;
             if (eg[k] < -8) eg[k] = -8;
         }
+    for (int k = 0; k < NEQ; k++) eq[k] = ef[k] > 0 ? peak(ef[k], fs, eg[k], 2.13) : peak(1000.0, fs, 0.0, 1.0);
+}
+
+static Virt *virt_design(double fs, const HPSettings *s, uint64_t mask, int nch) {
+    Virt *v = calloc(1, sizeof(Virt));
+    if (!v) return NULL;
+    v->fs = fs;
+    v->nch = nch;
+    v->lay = layout_of(mask, nch);
+    v->lfe_gain = 0.7071f;
+    v->on = s->virt != 0 && v->lay.n > 0;
+    if (!v->on) {
+        // no virtualisation: plain stereo, or a standard downmix (centre and surrounds at -3 dB)
+        v->identity = nch == 2 && v->lay.fl == 0 && v->lay.fr == 1;
+        for (int k = 0; k < v->lay.n; k++) {
+            double az = v->lay.az[k];
+            int c = v->lay.chan[k];
+            if (az < -1) v->dmL[c] = k == v->lay.fl ? 1.0f : 0.7071f;
+            else if (az > 1) v->dmR[c] = k == v->lay.fr ? 1.0f : 0.7071f;
+            else { v->dmL[c] = v->dmR[c] = 0.7071f; }
+            if (fabs(az) >= 179) v->dmL[c] = v->dmR[c] = 0.5f;
+        }
+        if (v->lay.lfe >= 0) v->dmL[v->lay.lfe] = v->dmR[v->lay.lfe] = v->lfe_gain;
+        if (nch == 1 && v->lay.n == 1) v->dmL[0] = v->dmR[0] = 1.0f;   // mono: both ears
+        return v;
     }
-    for (int k = 0; k < NEQ; k++) v->eq[k] = ef[k] > 0 ? peak(ef[k], fs, eg[k], 2.13) : peak(1000.0, fs, 0.0, 1.0);
+    const Room *R = &ROOMS[s->room < 0 ? 0 : s->room > 2 ? 2 : s->room];
+    double lvl = (s->room_pct < 0 ? 0 : s->room_pct > 100 ? 100 : s->room_pct) / 100.0;
+
+    int size = 1;
+    while (size < (int)(0.25 * fs)) size <<= 1;
+    v->mask = size - 1;
+    for (int k = 0; k < v->lay.n; k++) {
+        v->raw[k] = calloc(size, sizeof(float));
+        v->lp[k] = calloc(size, sizeof(float));
+        if (!v->raw[k] || !v->lp[k]) { virt_free(v); return NULL; }
+    }
+    v->lpa = (float)(1.0 - exp(-2.0 * M_PI * R->wall_lp / fs));
+
+    // geometry: the listener, and each speaker at the same distance, at ear height (1.2 m), kept inside the room
+    double lx = R->W / 2, ly = R->L * R->ypos, lz = 1.2;
+    double maxdel = 0;
+    v->ntap = lvl > 0 ? NTAP : 1;
+    double refl = sqrt(1.0 - R->absorb) * lvl;
+    for (int sp = 0; sp < v->lay.n; sp++) {
+        double az = v->lay.az[sp] * M_PI / 180.0;
+        double d = R->dist;
+        double maxd_y = sin(az) == 0 && cos(az) < 0 ? ly - 0.3 : 1e9;   // straight behind
+        if (cos(az) < 0) maxd_y = (ly - 0.3) / -cos(az);
+        double maxd_x = fabs(sin(az)) > 1e-6 ? (R->W / 2 - 0.3) / fabs(sin(az)) : 1e9;
+        if (d > maxd_y) d = maxd_y;
+        if (d > maxd_x) d = maxd_x;
+        double sx = lx + d * sin(az), sy = ly + d * cos(az), sz = lz;
+        double img[NTAP][3] = {{sx, sy, sz},
+                               {-sx, sy, sz}, {2 * R->W - sx, sy, sz},
+                               {sx, -sy, sz}, {sx, 2 * R->L - sy, sz},
+                               {sx, sy, -sz}, {sx, sy, 2 * R->H - sz}};
+        for (int i = 0; i < NTAP; i++) {
+            double vx = img[i][0] - lx, vy = img[i][1] - ly, vz = img[i][2] - lz;
+            double r = sqrt(vx * vx + vy * vy + vz * vz);
+            double iaz = atan2(vx, vy);
+            double del = (r - d) / SOUND_C;
+            // every direct sound at the same level as the front speakers' (as if equally far away)
+            double g = i == 0 ? 1.0 : (d / r) * refl;
+            if (i > 0 && del > maxdel) maxdel = del;
+            for (int e = 0; e < 2; e++) set_tap(&v->tap[sp][i][e], fs, del, g, ear_theta(iaz, e));
+        }
+        v->side[sp] = v->lay.az[sp] < -5 ? -1.0f : v->lay.az[sp] > 5 ? 1.0f : 0.0f;
+    }
+
+    // 1. the output equaliser: a centred mono signal from the front pair (or the only speaker) comes out flat
+    static double raw_db[NG], sm[NG], want[NG];
+    int a = v->lay.fl >= 0 && v->lay.fr >= 0 ? v->lay.fl : 0, b = v->lay.fl >= 0 && v->lay.fr >= 0 ? v->lay.fr : -1;
+    for (int g = 0; g < NG; g++) {
+        double f = grid_f(g);
+        if (f >= 0.45 * fs) { raw_db[g] = raw_db[g > 0 ? g - 1 : 0]; continue; }
+        double w = 2 * M_PI * f / fs, re, im, r2, i2;
+        ear_resp(v, a, 0, w, &re, &im);
+        if (b >= 0) { ear_resp(v, b, 0, w, &r2, &i2); re += r2; im += i2; }
+        raw_db[g] = 10 * log10(re * re + im * im + 1e-20);
+    }
+    double mid;
+    smooth_third(raw_db, sm, fs, &mid);
+    for (int g = 0; g < NG; g++) want[g] = mid - sm[g];
+    v->neq = NEQ;
+    fit_bands(want, fs, v->eq);
     v->out_gain = (float)pow(10.0, -mid / 20.0);
     v->rev_hp = highpass2(160.0, fs);
+
+    // 2. every other speaker's tone:
+    //    * a centre speaker (straight ahead): at each ear, the front pair's phantom centre 3 dB down (in a 5.1
+    //      mix a centre voice at X sounds like the pair at X/sqrt(2) each);
+    //    * the others: the front left speaker's tone at the two ears together (power).
+    static double ref[NG], ps[NG], tmp[NG];
+    double refmid;
+    int rs = v->lay.fl >= 0 ? v->lay.fl : 0, pair = v->lay.fl >= 0 && v->lay.fr >= 0;
+    for (int pass = 0; pass <= v->lay.n; pass++) {
+        int sp = pass == 0 ? rs : pass - 1;
+        if (pass > 0 && (sp == v->lay.fl || sp == v->lay.fr || sp == rs)) continue;
+        int centre = pass > 0 && pair && fabs(v->lay.az[sp]) < 1;
+        for (int g = 0; g < NG; g++) {
+            double f = grid_f(g);
+            if (f >= 0.45 * fs) { tmp[g] = tmp[g > 0 ? g - 1 : 0]; continue; }
+            double w = 2 * M_PI * f / fs, re, im, r2 = 0, i2 = 0;
+            ear_resp(v, sp, 0, w, &re, &im);
+            if (!centre) ear_resp(v, sp, 1, w, &r2, &i2);
+            tmp[g] = 10 * log10(re * re + im * im + r2 * r2 + i2 * i2 + 1e-20);
+        }
+        if (pass == 0) { smooth_third(tmp, ref, fs, &refmid); continue; }
+        double pm;
+        smooth_third(tmp, ps, fs, &pm);
+        const double *tgt = centre ? sm : ref;
+        double tmid = centre ? mid - 3.0 : refmid, toff = centre ? -3.0 : 0.0;
+        for (int g = 0; g < NG; g++) want[g] = (tgt[g] + toff - tmid) - (ps[g] - pm);
+        fit_bands(want, fs, v->pre[sp]);
+        v->pre_g[sp] = (float)pow(10.0, (tmid - pm) / 20.0);
+        v->pre_on[sp] = 1;
+    }
 
     // late reverb
     if (lvl > 0) {
@@ -307,7 +454,7 @@ static Virt *virt_design(double fs, const HPSettings *s) {
         v->fdp = (float)R->damp;
         v->predelay = (int)(maxdel * fs);
         if (v->predelay > v->mask - 16) v->predelay = v->mask - 16;
-        // calibrate: energy of the left output for a unit impulse into the left inputs
+        // calibrate: energy of the output for a unit impulse into the left inputs
         double e = 0;
         int n = (int)(1.5 * R->rt60 * fs);
         for (int i = 0; i < n; i++) {
@@ -318,8 +465,8 @@ static Virt *virt_design(double fs, const HPSettings *s) {
         for (int k = 0; k < NFDN; k++) { memset(v->fd[k], 0, v->flen[k] * sizeof(float)); v->fpos[k] = 0; v->fdz[k] = 0; }
         // direct energy of one speaker at the two ears (after levelling): ~2 out_gain^2 in the mids
         double direct = 2.0 * v->out_gain * v->out_gain;
-        double want = pow(10.0, R->drr_db / 10.0) * lvl * lvl * direct;
-        v->rev_gain = e > 0 ? (float)sqrt(want / e) : 0;
+        double want_e = pow(10.0, R->drr_db / 10.0) * lvl * lvl * direct;
+        v->rev_gain = e > 0 ? (float)sqrt(want_e / e) : 0;
         v->rev = 1;
     }
     return v;
@@ -333,17 +480,31 @@ static inline float rd(const float *buf, int mask, int wp, float delay) {
     return a + f * (b - a);
 }
 
-static inline void virt_run(Virt *v, float xl, float xr, float *ol, float *or_) {
-    if (!v->on) { *ol = xl; *or_ = xr; return; }
+// x: one frame of the input (nch channels, interleaved order)
+static inline void virt_run(Virt *v, const float *x, int nch, float *ol, float *or_) {
+    if (!v->on) {
+        if (v->identity) { *ol = x[0]; *or_ = x[1]; return; }
+        float l = 0, r = 0;
+        for (int c = 0; c < nch && c < MAXSPK + 1; c++) { l += v->dmL[c] * x[c]; r += v->dmR[c] * x[c]; }
+        *ol = l;
+        *or_ = r;
+        return;
+    }
     int wp = v->wp;
-    float x[2] = {xl, xr};
-    for (int s = 0; s < 2; s++) {
-        v->raw[s][wp] = x[s];
-        v->lpz[s] += v->lpa * (x[s] - v->lpz[s]);
+    for (int s = 0; s < v->lay.n; s++) {
+        int c = v->lay.chan[s];
+        float in = c < nch ? x[c] : 0.0f;
+        if (v->pre_on[s]) {
+            double y = in * v->pre_g[s];
+            for (int k = 0; k < NEQ; k++) y = bq_run(&v->pre[s][k], v->prez[s][k], y);
+            in = (float)y;
+        }
+        v->raw[s][wp] = in;
+        v->lpz[s] += v->lpa * (in - v->lpz[s]);
         v->lp[s][wp] = v->lpz[s];
     }
     float out[2] = {0, 0};
-    for (int s = 0; s < 2; s++)
+    for (int s = 0; s < v->lay.n; s++)
         for (int i = 0; i < v->ntap; i++) {
             const float *buf = i ? v->lp[s] : v->raw[s];
             for (int e = 0; e < 2; e++) {
@@ -356,8 +517,16 @@ static inline void virt_run(Virt *v, float xl, float xr, float *ol, float *or_) 
             }
         }
     if (v->rev) {
-        float il = (float)bq_run(&v->rev_hp, v->rhz[0], v->lp[0][(wp - v->predelay) & v->mask]);
-        float ir = (float)bq_run(&v->rev_hp, v->rhz[1], v->lp[1][(wp - v->predelay) & v->mask]);
+        float il = 0, ir = 0;
+        int rp = (wp - v->predelay) & v->mask;
+        for (int s = 0; s < v->lay.n; s++) {
+            float q = v->lp[s][rp];
+            if (v->side[s] < 0) il += q;
+            else if (v->side[s] > 0) ir += q;
+            else { il += 0.7071f * q; ir += 0.7071f * q; }
+        }
+        il = (float)bq_run(&v->rev_hp, v->rhz[0], il);
+        ir = (float)bq_run(&v->rev_hp, v->rhz[1], ir);
         float rl, rr;
         fdn_step(v, il, ir, &rl, &rr);
         out[0] += v->rev_gain * rl / v->out_gain;   // the reverb is calibrated after levelling
@@ -368,8 +537,9 @@ static inline void virt_run(Virt *v, float xl, float xr, float *ol, float *or_) 
         out[0] = (float)bq_run(&v->eq[k], v->ez[0][k], out[0]);
         out[1] = (float)bq_run(&v->eq[k], v->ez[1][k], out[1]);
     }
-    *ol = out[0] * v->out_gain;
-    *or_ = out[1] * v->out_gain;
+    float lfe = v->lay.lfe >= 0 && v->lay.lfe < nch ? v->lfe_gain * x[v->lay.lfe] : 0.0f;
+    *ol = out[0] * v->out_gain + lfe;
+    *or_ = out[1] * v->out_gain + lfe;
 }
 
 // ------------------------------------------------------------------ the chain
@@ -384,18 +554,21 @@ struct HPChain {
     // running
     HPSettings cur;
     int have_cur;
+    uint64_t mask;          // the input layout the designs are for
+    int nch;
     PCLoud *vinyl, *loud;   // two pc_loudness instances: Vinyl before the room, loudness after
-    int vinyl_on, loud_on;
     Virt *v, *vnext;
     int fade;
     float bass_now, bass_want;
     BQ bass;
-    double bz[2][2];
+    double bz[MAXSPK + 1][2];
+    float scratch[SUB * 16];
     float lim_g;
     int lim_hold;
     float lim_rel;
     float peak;
     int limited;
+    int surround_seen;      // sound on a channel other than front left / right since the last hp_surround_seen()
 };
 
 HPChain *hp_create(int rate) {
@@ -406,7 +579,9 @@ HPChain *hp_create(int rate) {
     c->vinyl = pc_loud_create((int)c->fs);
     c->loud = pc_loud_create((int)c->fs);
     HPSettings off = {0, 1, 70, 0};
-    c->v = virt_design(c->fs, &off);
+    c->mask = 0x3;
+    c->nch = 2;
+    c->v = virt_design(c->fs, &off, c->mask, c->nch);
     c->cur = off;
     c->lim_g = 1.0f;
     c->lim_rel = (float)exp(-1.0 / (0.25 * c->fs));
@@ -437,12 +612,17 @@ void hp_set(HPChain *c, const HPSettings *s, const PCLoudness *l) {
     pthread_mutex_lock(&c->lock);
     int redesign = !c->have_cur || n.virt != c->cur.virt ||
                    (n.virt && (n.room != c->cur.room || n.room_pct != c->cur.room_pct));
+    uint64_t mask = c->mask;
+    int nch = c->nch;
     pthread_mutex_unlock(&c->lock);
-    Virt *nv = redesign ? virt_design(c->fs, &n) : NULL;   // outside the lock: it takes a few ms
+    Virt *nv = redesign ? virt_design(c->fs, &n, mask, nch) : NULL;   // outside the lock: it takes a few ms
     pthread_mutex_lock(&c->lock);
     c->pend = n;
     c->pend_loud = *l;
-    if (nv) { virt_free(c->pend_virt); c->pend_virt = nv; }
+    if (nv) {
+        if (nv->nch == c->nch) { virt_free(c->pend_virt); c->pend_virt = nv; }
+        else virt_free(nv);   // the layout changed meanwhile: hp_process redesigns
+    }
     c->cur = n;              // what hp_set compares against next time
     c->have_cur = 1;
     c->have_pending = 1;
@@ -459,8 +639,6 @@ static void apply_pending(HPChain *c) {
         b.vinyl = 0;
         pc_loudness_sanitize(&a);
         pc_loudness_sanitize(&b);
-        c->vinyl_on = pc_loudness_active(&a);
-        c->loud_on = pc_loudness_active(&b);
         pc_loud_set(c->vinyl, &a);
         pc_loud_set(c->loud, &b);
         c->bass_want = c->pend.bass_db;
@@ -473,16 +651,44 @@ static void apply_pending(HPChain *c) {
     pthread_mutex_unlock(&c->lock);
 }
 
-void hp_process(HPChain *c, float *buf, int frames) {
-    if (!c || frames <= 0) return;
+// A new input layout: design for it now (in this thread; it's rare) and crossfade to it.
+static void relayout(HPChain *c, int nch, uint64_t mask) {
+    pthread_mutex_lock(&c->lock);
+    c->nch = nch;
+    c->mask = mask;
+    HPSettings s = c->cur;
+    virt_free(c->pend_virt);
+    c->pend_virt = NULL;
+    pthread_mutex_unlock(&c->lock);
+    Virt *nv = virt_design(c->fs, &s, mask, nch);
+    if (!nv) return;
+    // the running designs expect the old channel count: switch at once (a layout change comes with a new stream)
+    virt_free(c->v);
+    virt_free(c->vnext);
+    c->v = nv;
+    c->vnext = NULL;
+    memset(c->bz, 0, sizeof c->bz);
+    pc_loud_reset(c->vinyl);
+}
+
+void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *out, int frames) {
+    if (!c || frames <= 0 || nch < 1 || nch > 16) return;
+    if (!mask) mask = hp_default_mask(nch);
+    if (nch != c->nch || mask != c->mask) relayout(c, nch, mask);
     apply_pending(c);
     for (int off = 0; off < frames; off += SUB) {
         int n = frames - off < SUB ? frames - off : SUB;
-        float *p = buf + 2 * off;
+        float *p = c->scratch;
+        memcpy(p, in + (size_t)nch * off, sizeof(float) * nch * n);
+        float *o = out + 2 * off;
+        // surround content? (anything outside front left / right)
+        if (!c->surround_seen && nch > 2)
+            for (int i = 0; i < n * nch && !c->surround_seen; i++)
+                if (i % nch >= 2 && fabsf(p[i]) > 1e-4f) c->surround_seen = 1;
         // 1. Vinyl feel (pc_loud ramps it in and out, and is a bit-exact bypass while off)
         {
             void *d[1] = {p};
-            pc_loud_process(c->vinyl, d, n, 2, PC_LOUD_FLT, 0x3);
+            pc_loud_process(c->vinyl, d, n, nch, PC_LOUD_FLT, mask);
         }
         // 2. bass shelf, ramped 0.1 dB per sub-block
         if (c->bass_now != c->bass_want) {
@@ -492,14 +698,15 @@ void hp_process(HPChain *c, float *buf, int frames) {
         }
         if (c->bass_now != 0.0f)
             for (int i = 0; i < n; i++)
-                for (int k = 0; k < 2; k++) p[2 * i + k] = (float)bq_run(&c->bass, c->bz[k], p[2 * i + k]);
-        // 3. virtualiser, crossfading to a new design
+                for (int k = 0; k < nch && k <= MAXSPK; k++) p[nch * i + k] = (float)bq_run(&c->bass, c->bz[k], p[nch * i + k]);
+        // 3. virtualiser (or the downmix), crossfading to a new design
         for (int i = 0; i < n; i++) {
             float l, r;
-            virt_run(c->v, p[2 * i], p[2 * i + 1], &l, &r);
+            const float *x = p + nch * i;
+            virt_run(c->v, x, nch, &l, &r);
             if (c->vnext) {
                 float l2, r2, t = (float)c->fade / FADE;
-                virt_run(c->vnext, p[2 * i], p[2 * i + 1], &l2, &r2);
+                virt_run(c->vnext, x, nch, &l2, &r2);
                 l += t * (l2 - l);
                 r += t * (r2 - r);
                 if (++c->fade >= FADE) {
@@ -508,20 +715,20 @@ void hp_process(HPChain *c, float *buf, int frames) {
                     c->vnext = NULL;
                 }
             }
-            p[2 * i] = l;
-            p[2 * i + 1] = r;
+            o[2 * i] = l;
+            o[2 * i + 1] = r;
         }
         // 4. ISO 226 loudness (and its own limiter)
         {
-            void *d[1] = {p};
+            void *d[1] = {o};
             pc_loud_process(c->loud, d, n, 2, PC_LOUD_FLT, 0x3);
         }
         // 5. limiter: linked, no latency, -1 dBFS, 30 ms hold, 250 ms release
         const float ceil = 0.8912509f;
         const int hold = (int)(0.03 * c->fs);
         for (int i = 0; i < n; i++) {
-            float a = fabsf(p[2 * i]), b = fabsf(p[2 * i + 1]), pk = a > b ? a : b;
-            if (!(pk == pk)) { p[2 * i] = p[2 * i + 1] = 0; continue; }   // NaN guard
+            float a = fabsf(o[2 * i]), b = fabsf(o[2 * i + 1]), pk = a > b ? a : b;
+            if (!(pk == pk)) { o[2 * i] = o[2 * i + 1] = 0; continue; }   // NaN guard
             float need = pk > ceil ? ceil / pk : 1.0f;
             if (need < c->lim_g) {
                 c->lim_g = need;
@@ -533,13 +740,15 @@ void hp_process(HPChain *c, float *buf, int frames) {
                 c->lim_g = 1.0f - (1.0f - c->lim_g) * c->lim_rel;
                 if (c->lim_g > need) c->lim_g = need;   // never above what this sample allows
             }
-            p[2 * i] *= c->lim_g;
-            p[2 * i + 1] *= c->lim_g;
-            float o = pk * c->lim_g;
-            if (o > c->peak) c->peak = o;
+            o[2 * i] *= c->lim_g;
+            o[2 * i + 1] *= c->lim_g;
+            float ov = pk * c->lim_g;
+            if (ov > c->peak) c->peak = ov;
         }
     }
 }
+
+void hp_process(HPChain *c, float *buf, int frames) { hp_process_mc(c, buf, 2, 0x3, buf, frames); }
 
 float hp_peak(HPChain *c, int *limited) {
     float p = c->peak;
@@ -547,6 +756,12 @@ float hp_peak(HPChain *c, int *limited) {
     c->peak = 0;
     c->limited = 0;
     return p;
+}
+
+int hp_surround_seen(HPChain *c) {
+    int s = c->surround_seen;
+    c->surround_seen = 0;
+    return s;
 }
 
 double hp_bass_db(float bass_db, int rate, double f) {

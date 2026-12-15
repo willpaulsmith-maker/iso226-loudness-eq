@@ -72,5 +72,44 @@ check('switching on mid-song crossfades (no click)', step < 0.0095, f'largest st
 y = run(np.stack([pink, pink * 0.7], 1), 'virt=1', 'room=1', 'vinyl=1', 'vamount=300', 'loud=1', 'listen=50', 'treble=2', 'bass=4')
 check('the whole chain runs clean', not np.isnan(y).any() and np.abs(y).max() <= 0.89126, f'peak {np.abs(y).max():.4f}')
 
+# ---- multichannel (5.1 = FL FR FC LFE BL BR, 7.1 adds SL SR)
+def mc(nch, chans, sig):
+    x = np.zeros((len(sig), nch), np.float32)
+    for c in chans: x[:, c] = sig
+    return x
+def runmc(nch, x, *args):
+    fi, fo = os.path.join(D, 'in.f32'), os.path.join(D, 'out.f32')
+    x.astype('<f4').tofile(fi)
+    subprocess.run([TOOL, fi, fo, str(R), f'ch={nch}', *args], check=True, capture_output=True)
+    return np.fromfile(fo, '<f4').reshape(-1, 2)
+y = runmc(6, mc(6, [2], pink), 'virt=1', 'room=1', 'roompct=70')
+d = bands(y[R:, 0], C) - bands(pink[R:], C)
+d = d + 3   # a centre voice sounds like the front pair at -3 dB each
+check('5.1 centre channel: flat (3 dB under a phantom centre), the same in both ears', np.all(np.abs(d) < 2.5) and abs(np.std(y[R:, 0]) / np.std(y[R:, 1]) - 1) < 0.02,
+      ' '.join(f'{v:+.1f}' for v in d) + ' dB')
+fl = runmc(6, mc(6, [0], pink), 'virt=1', 'room=1', 'roompct=0')
+for ch, name in ((4, 'left surround'), (5, 'right surround')):
+    y = runmc(6, mc(6, [ch], pink), 'virt=1', 'room=1', 'roompct=0')
+    near, far = (0, 1) if ch == 4 else (1, 0)
+    hf = bands(y[R:, near], [8000])[0] - bands(y[R:, far], [8000])[0]
+    tone = (bands(y[R:, 0], C) + bands(y[R:, 1], C)) - (bands(fl[R:, 0], C) + bands(fl[R:, 1], C))
+    tone = 10 * np.log10((10 ** (bands(y[R:, 0], C) / 10) + 10 ** (bands(y[R:, 1], C) / 10)) / (10 ** (bands(fl[R:, 0], C) / 10) + 10 ** (bands(fl[R:, 1], C) / 10)))
+    check(f'5.1 {name}: on its own side, with the front speakers\' tone', hf > 8 and np.all(np.abs(tone) < 2),
+          f'near ear {hf:+.1f} dB at 8 kHz; tone vs front left ' + ' '.join(f'{v:+.1f}' for v in tone))
+s40 = (np.sin(2 * np.pi * 40 * np.arange(R * 2) / R) * 0.2).astype(np.float32)
+y = runmc(6, mc(6, [3], s40), 'virt=1', 'room=2')
+g = 20 * np.log10(np.std(y[R:, 0]) / np.std(s40[R:]))
+check('5.1 LFE: to both ears at -3 dB', abs(g + 3) < 0.3 and abs(np.std(y[R:, 0]) - np.std(y[R:, 1])) < 1e-6, f'{g:+.2f} dB')
+y = runmc(6, mc(6, [2], s40), 'virt=0')
+g = 20 * np.log10(np.std(y[R:, 0]) / np.std(s40[R:]))
+check('5.1 with virtualisation off: downmixed (centre at -3 dB each side)', abs(g + 3) < 0.05, f'{g:+.2f} dB')
+for ch, near in ((6, 0), (7, 1)):
+    y = runmc(8, mc(8, [ch], pink), 'virt=1', 'room=0', 'roompct=50')
+    hf = bands(y[R:, near], [8000])[0] - bands(y[R:, 1 - near], [8000])[0]
+    check(f'7.1 side {"left" if ch == 6 else "right"}: on its own side', hf > 10 and not np.isnan(y).any(), f'near ear {hf:+.1f} dB at 8 kHz')
+x8 = np.stack([pink * (0.3 + 0.1 * k) for k in range(8)], 1)
+y = runmc(8, x8, 'virt=1', 'room=2', 'roompct=100', 'vinyl=1', 'loud=1', 'bass=6')
+check('7.1 whole chain runs clean', not np.isnan(y).any() and np.abs(y).max() <= 0.89126, f'peak {np.abs(y).max():.4f}')
+
 print('ALL PASSED' if fails == 0 else f'{fails} FAILED')
 sys.exit(1 if fails else 0)

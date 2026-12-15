@@ -97,3 +97,22 @@ JNIEXPORT jdouble JNICALL Java_com_willpaulsmith_hpvirt_Native_bassDb(JNIEnv *en
     (void)env; (void)cls;
     return hp_bass_db(db, 48000, f);
 }
+
+// Any layout in (ch interleaved channels in Android's order: 6 = 5.1, 8 = 7.1), stereo out.
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_processMc(JNIEnv *env, jclass cls, jlong h, jfloatArray in,
+                                                                      jint ch, jfloatArray out, jint frames) {
+    (void)cls;
+    float *i = (*env)->GetPrimitiveArrayCritical(env, in, NULL);
+    if (!i) return;
+    float *o = (*env)->GetPrimitiveArrayCritical(env, out, NULL);
+    if (o) {
+        hp_process_mc((HPChain *)(intptr_t)h, i, ch, 0, o, frames);
+        (*env)->ReleasePrimitiveArrayCritical(env, out, o, 0);
+    }
+    (*env)->ReleasePrimitiveArrayCritical(env, in, i, JNI_ABORT);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_willpaulsmith_hpvirt_Native_surroundSeen(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    return hp_surround_seen((HPChain *)(intptr_t)h) ? JNI_TRUE : JNI_FALSE;
+}

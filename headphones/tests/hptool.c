@@ -1,4 +1,4 @@
-// hptool <in.f32> <out.f32> <rate> [virt=1 room=1 roompct=70 bass=0 loud=0 listen=60 ref=83 vinyl=0 vamount=100 treble=0 block=960]
+// hptool <in.f32> <out.f32> <rate> [ch=2 (input channels; 6 = 5.1, 8 = 7.1) virt=1 room=1 roompct=70 bass=0 loud=0 listen=60 ref=83 vinyl=0 vamount=100 treble=0 block=960]
 // Raw interleaved float stereo in and out (ffmpeg -f f32le -ac 2).
 #include "hp_virt.h"   // build: see .github/workflows/headphones.yml
 #include <stdio.h>
@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
     PCLoudness l; memset(&l, 0, sizeof l);
     l.listen_db = 60; l.ref_db = 83; l.strength_pct = 100; l.limit_db = 15; l.extrapolate = 1; l.keep_level = 1;
     l.vinyl_amount_pct = 100; l.vinyl_mono_hz = 150; l.vinyl_warmth_pct = 30;
-    int block = 960, swap = -1;
+    int block = 960, swap = -1, ch = 2;
     for (int i = 4; i < argc; i++) {
         char k[32]; double v;
         if (sscanf(argv[i], "%31[^=]=%lf", k, &v) != 2) continue;
@@ -22,14 +22,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(k, "loud")) l.enabled = (int)v; else if (!strcmp(k, "listen")) l.listen_db = (int)v;
         else if (!strcmp(k, "ref")) l.ref_db = (int)v; else if (!strcmp(k, "vinyl")) l.vinyl = (int)v;
         else if (!strcmp(k, "vamount")) l.vinyl_amount_pct = (int)v; else if (!strcmp(k, "treble")) l.treble_mode = (int)v;
-        else if (!strcmp(k, "block")) block = (int)v; else if (!strcmp(k, "swap")) swap = (int)v;
+        else if (!strcmp(k, "block")) block = (int)v; else if (!strcmp(k, "swap")) swap = (int)v; else if (!strcmp(k, "ch")) ch = (int)v;
     }
     HPChain *c = hp_create(rate);
     hp_set(c, &s, &l);
-    float *b = malloc(sizeof(float) * 2 * block);
+    float *b = malloc(sizeof(float) * ch * block), *o = malloc(sizeof(float) * 2 * block);
     size_t n; long total = 0;
     clock_t t0 = clock();
-    while ((n = fread(b, sizeof(float) * 2, block, fi)) > 0) { if (swap >= 0 && total >= swap) { s.virt = !s.virt; s.room = 2; hp_set(c, &s, &l); swap = -1; } hp_process(c, b, (int)n); fwrite(b, sizeof(float) * 2, n, fo); total += n; }
+    while ((n = fread(b, sizeof(float) * ch, block, fi)) > 0) { if (swap >= 0 && total >= swap) { s.virt = !s.virt; s.room = 2; hp_set(c, &s, &l); swap = -1; } hp_process_mc(c, b, ch, 0, o, (int)n); fwrite(o, sizeof(float) * 2, n, fo); total += n; }
     double sec = (double)(clock() - t0) / CLOCKS_PER_SEC;
     fprintf(stderr, "%ld frames, %.3f s CPU (%.1fx real time)\n", total, sec, total / (double)rate / (sec > 0 ? sec : 1e-9));
     hp_free(c); fclose(fi); fclose(fo); return 0;

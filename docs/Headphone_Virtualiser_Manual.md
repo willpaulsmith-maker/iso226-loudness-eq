@@ -1,4 +1,4 @@
-# Headphone Virtualiser for Android — user manual (version 1.0)
+# Headphone Virtualiser for Android — user manual (version 1.1)
 
 Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
 plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
@@ -47,6 +47,14 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   - **Room level**: how much of the room you hear; 0 keeps just the speakers (a natural crossfeed).
   - A voice in the middle comes out with the same tone as before (the app evens out the head and room colour
     for it), so switching virtualisation on doesn't make things duller or brighter.
+- **5.1 and 7.1** (1.1): the app asks Android for 7.1, then 5.1, then stereo, and the status line says which it
+  got, and **"surround sound playing"** while an app really sends more than two channels. Each channel becomes its
+  own virtual speaker: front pair at ±30°, centre straight ahead, surrounds at ±110° (5.1), or sides at ±90° and
+  backs at ±135° (7.1), each with the room's reflections; the LFE goes to both ears. Every speaker has the front
+  speakers' tone, and a centre voice sounds just like the same voice panned centre in stereo. Whether a phone
+  passes 5.1 on to the capture, and whether an app sends 5.1 at all while headphones are connected (many mix down
+  to stereo themselves), depends on the phone and the app. With virtualisation off, surround is mixed down to
+  stereo the standard way.
 - **Bass**: a 100 Hz shelf from −12 to +12 dB.
 - **Loudness (ISO 226)**: as in the ISO 226 Loudness app. **Follow the phone's volume buttons** (set the level
   your headphones play at full volume) or a **fixed level**; reference level, strength, max boost / cut,
