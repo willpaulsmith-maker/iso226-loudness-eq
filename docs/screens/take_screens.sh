@@ -29,6 +29,11 @@ scroll_to() {   # scroll until the label starting with $1 is near the top
 }
 top() { for i in 1 2 3 4; do adb shell input swipe $((SW / 2)) $((SH * 30 / 100)) $((SW / 2)) $((SH * 85 / 100)) 200; done; sleep 1; }
 shot() { sleep 1.5; adb exec-out screencap -p > "$OUT/$1.png"; echo "  shot $1"; }
+alive() {   # is $1 still running? if not, why
+  if [ -z "$(adb shell pidof "$1" | tr -d '\r')" ]; then
+    echo "  !! $1 is not running ($2)"; adb logcat -d -b crash | tail -40; adb logcat -d | grep -E "ANR in|FATAL|AndroidRuntime|F DEBUG|F libc" | tail -20
+  fi
+}
 launch() { adb shell am force-stop "$1"; adb shell monkey -p "$1" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4; }
 
 for apk in bin/ISO226Loudness-Android.apk bin/ISO226Loudness-Android-Car.apk bin/HeadphoneVirtualiser-Android.apk bin/ISO226Player-Android.apk; do
@@ -90,16 +95,19 @@ adb shell mkdir -p /sdcard/Music/demo
 adb push "$D/lib/." /sdcard/Music/demo/ >/dev/null
 adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null 2>&1
 sleep 5
+adb logcat -c
 launch $P
 tap "Library"; sleep 2; tap "Phone's music"; sleep 3; shot player-library
 tap "Harbour Lights"; sleep 4
 tap "Playing"; sleep 3; shot player-playing
 tap "Sound"; sleep 1; shot player-sound
-tap "Measured: full"; sleep 2; scroll_to "Headphone virtualiser"; shot player-measured
-tap "Modelled: a head"
+tap "Measured: full"; sleep 2; alive $P "after Measured"; scroll_to "Headphone virtualiser"; shot player-measured
+tap "Modelled: a head"; sleep 3; alive $P "after Modelled"
 scroll_to "Loudness (ISO 226)"; tap "Loudness compensation"; scroll_to "Loudness (ISO 226)"; shot player-loudness
 scroll_to "Vinyl feel"; tap "Vinyl feel (shapes"; scroll_to "Vinyl feel"; shot player-vinyl
 scroll_to "Decoder"; shot player-decoder
 top; tap "About"; shot player-about
+alive $P "at the end"
+adb logcat -d | grep -E "ISO226Player" | grep -vE "diag:" | tail -30
 adb shell am force-stop $P
 ls -la "$OUT"
