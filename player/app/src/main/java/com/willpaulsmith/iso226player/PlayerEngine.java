@@ -127,6 +127,7 @@ final class PlayerEngine {
     // ---------------------------------------------------------------- the decode thread
     private void run(Track t) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        Log.i(TAG, "decoding " + t.uri + (ffmpegFirst ? ", FFmpeg first" : ", Android's first"));
         try {
             // the chosen decoder first; if it can't play the file (before anything is heard), the other one
             boolean ff = ffmpegFirst && FFDecoder.available;

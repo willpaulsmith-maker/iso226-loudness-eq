@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- playing
     private void playList(List<Track> list, int at) {
+        android.util.Log.i("ISO226Player", "play list of " + list.size() + " from " + at + ", service " + (PlaybackService.get() != null));
         if (list.isEmpty()) return;
         List<Track> copy = new ArrayList<>(list);
         PlaybackService s = PlaybackService.get();
@@ -158,6 +159,7 @@ public class MainActivity extends Activity {
                     .putBoolean(Prefs.LOUD, h).putBoolean(Prefs.VINYL, h).putInt(Prefs.V_WOW, h ? 50 : 0).commit();
         }
         Uri u = i.getData();
+        android.util.Log.i("ISO226Player", "open with: " + u + (i.hasExtra("heavy") ? ", heavy " + i.getBooleanExtra("heavy", false) : ""));
         new Thread(() -> {
             Track t = Library.tags(this, u, u.getLastPathSegment());
             handler.post(() -> { List<Track> l = new ArrayList<>(); l.add(t); playList(l, 0); });

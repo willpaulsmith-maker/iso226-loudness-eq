@@ -35,7 +35,7 @@ adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
 # name:decoder (0 FFmpeg first, 1 Android's first)
 # name:decoder[:heavy] (decoder 0 FFmpeg first, 1 Android's first; heavy = large room, loudness, vinyl with wow)
-for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1 \
+for spec in t44_heavy.flac:0:heavy t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1 \
             t96.flac:0 t192.flac:0 t96_51.flac:0 t192_51.flac:0 t192.flac:1 t96_51noise.flac:0 t192_51noise.flac:0 \
             t96_51.flac:0:heavy t192_51.flac:0:heavy t44_heavy.flac:0:heavy; do
   f=${spec%%:*}; rest=${spec#*:}; dec=${rest%%:*}; heavy=false; [ "${rest#*:}" = heavy ] && heavy=true
@@ -59,7 +59,7 @@ for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wa
     echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p'), ${under} underruns, decode thread ${cpu:-?} CPU, $(echo "$last" | sed -n 's/.*output playing, \([0-9]*\) Hz.*/\1/p') Hz"
   else
     echo "  FAIL  $f: ${last:-no diagnostics in the log}"
-    adb logcat -d | grep -E "AndroidRuntime|F DEBUG|F libc|ISO226Player" | grep -vE "diag:" | tail -25
+    adb logcat -d | grep -iE "AndroidRuntime|F DEBUG|F libc|ISO226|willpaulsmith|ActivityTaskManager|ActivityManager" | grep -vE "diag:" | tail -40
     fails=$((fails + 1))
   fi
 done

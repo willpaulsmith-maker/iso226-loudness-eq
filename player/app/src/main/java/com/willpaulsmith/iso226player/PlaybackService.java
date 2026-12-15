@@ -172,6 +172,7 @@ public class PlaybackService extends Service {
         Track t = queue.get(i);
         if (play && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) play = false;
         final boolean p = play;
+        android.util.Log.i("ISO226Player", "open " + t.uri + ", play " + p);
         starter.execute(() -> engine.start(t, 0, p));
         art = null;
         artSmall = null;
