@@ -17,6 +17,10 @@ final class Prefs {
     static final String ROOM = "room";               // 0 small, 1 medium, 2 large
     static final String ROOM_PCT = "room_pct";
     static final String BASS = "bass";               // dB, -12..12
+    static final String MODEL = "room_model";        // 0 modelled (head model + reflections + reverb), 1 measured (BRIR)
+    static final String BRIR_EQ = "brir_eq";         // BRIR: equalise to flat
+    static final String BRIR_URI = "brir_uri";       // the user's BRIR file ("" = the built-in set)
+    static final String BRIR_NAME = "brir_name";
     // loudness (as the ISO 226 Loudness app)
     static final String LOUD = "loud";
     static final String FOLLOW = "follow_volume";
@@ -42,7 +46,8 @@ final class Prefs {
 
     static int[] virt(Context c) {
         SharedPreferences s = get(c);
-        return new int[] {s.getBoolean(VIRT, true) ? 1 : 0, s.getInt(ROOM, 1), s.getInt(ROOM_PCT, 70), s.getInt(BASS, 0)};
+        return new int[] {s.getBoolean(VIRT, true) ? 1 : 0, s.getInt(ROOM, 1), s.getInt(ROOM_PCT, 70), s.getInt(BASS, 0),
+                s.getInt(MODEL, 0), s.getBoolean(BRIR_EQ, true) ? 1 : 0};
     }
 
     /** The engine's loudness settings, in hp_jni.c's order. */

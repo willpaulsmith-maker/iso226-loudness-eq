@@ -1,8 +1,10 @@
 // Headphone virtualiser (see hp_virt.h for the chain and the model).
 #include "hp_virt.h"
+#include "hp_brir.h"
 
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -205,12 +207,21 @@ typedef struct {
     BQ rev_hp;              // keeps the reverb out of the deep bass
     double rhz[2][2];
     float out_gain;
+    // BRIR model: the set's speakers that are fed, each from a mix of the input channels
+    BrirConv *conv;
+    int nin;
+    float route[BS_SLOTS][MAXSPK + 1];
+    float *lfe_buf;         // the LFE, delayed by the convolution's latency
+    int lfe_len, lfe_pos;
+    int prime;              // samples still to come before the output is real (the convolution's latency)
 } Virt;
 
 static void virt_free(Virt *v) {
     if (!v) return;
     for (int s = 0; s < MAXSPK; s++) { free(v->raw[s]); free(v->lp[s]); }
     for (int k = 0; k < NFDN; k++) free(v->fd[k]);
+    bconv_free(v->conv);
+    free(v->lfe_buf);
     free(v);
 }
 
@@ -323,7 +334,124 @@ static void fit_bands(const double *want_db, double fs, BQ *eq) {
     for (int k = 0; k < NEQ; k++) eq[k] = ef[k] > 0 ? peak(ef[k], fs, eg[k], 2.13) : peak(1000.0, fs, 0.0, 1.0);
 }
 
-static Virt *virt_design(double fs, const HPSettings *s, uint64_t mask, int nch) {
+static double az_dist(double a, double b) {
+    double d = fabs(a - b);
+    while (d > 180) d = fabs(d - 360);
+    return d;
+}
+
+// The BRIR design: route each speaker of the layout to the set's nearest speaker(s), cut the room to room_pct, level
+// (and maybe equalise) the result for a centred mono signal, and build the convolution.
+static int virt_design_brir(Virt *v, double fs, const HPSettings *s, const BrirSet *bs) {
+    int used[BS_SLOTS] = {0}, slot_in[BS_SLOTS];
+    float g[BS_SLOTS][MAXSPK + 1];
+    memset(g, 0, sizeof g);
+    for (int sp = 0; sp < v->lay.n; sp++) {
+        double az = v->lay.az[sp];
+        int c = v->lay.chan[sp];
+        if (fabs(az) < 1 && !bs->have[BS_FC]) {   // no centre speaker in the set: a phantom centre
+            g[BS_FL][c] += 0.7071f;
+            g[BS_FR][c] += 0.7071f;
+            continue;
+        }
+        double best = 1e9;
+        for (int k = 0; k < BS_SLOTS; k++)
+            if (k != BS_LFE && bs->have[k] && az_dist(az, BS_AZ[k]) < best) best = az_dist(az, BS_AZ[k]);
+        int near[BS_SLOTS], nn = 0;
+        for (int k = 0; k < BS_SLOTS; k++)
+            if (k != BS_LFE && bs->have[k] && az_dist(az, BS_AZ[k]) <= best + 1) near[nn++] = k;
+        for (int i = 0; i < nn; i++) g[near[i]][c] += (float)(1.0 / sqrt((double)nn));
+    }
+    int nin = 0;
+    for (int k = 0; k < BS_SLOTS; k++) {
+        float e = 0;
+        for (int c = 0; c <= MAXSPK; c++) e += fabsf(g[k][c]);
+        if (e > 0) { used[k] = 1; slot_in[k] = nin; memcpy(v->route[nin], g[k], sizeof g[k]); nin++; }
+    }
+    if (!nin) return 0;
+    v->nin = nin;
+    // the room: everything after the first 2.5 ms of each speaker (from its earlier ear's onset), scaled
+    double lvl = (s->room_pct < 0 ? 0 : s->room_pct > 100 ? 100 : s->room_pct) / 100.0;
+    int len = bs->len;
+    float *irs[2 * BS_SLOTS];
+    memset(irs, 0, sizeof irs);
+    float *cen[2] = {calloc(len, sizeof(float)), calloc(len, sizeof(float))};
+    int ok = cen[0] && cen[1];
+    for (int k = 0; k < BS_SLOTS && ok; k++) {
+        if (!used[k] && k != BS_FL && k != BS_FR) continue;
+        float pk = 0;
+        for (int e = 0; e < 2; e++)
+            for (int i = 0; i < len; i++) if (fabsf(bs->ir[k][e][i]) > pk) pk = fabsf(bs->ir[k][e][i]);
+        int on = len;
+        for (int e = 0; e < 2; e++)
+            for (int i = 0; i < len; i++) if (fabsf(bs->ir[k][e][i]) > 0.1f * pk) { if (i < on) on = i; break; }
+        int d0 = on + (int)(0.0025 * fs), d1 = d0 + (int)(0.001 * fs);
+        for (int e = 0; e < 2; e++) {
+            float *h = malloc(sizeof(float) * len);
+            if (!h) { ok = 0; break; }
+            for (int i = 0; i < len; i++) {
+                double w = i < d0 ? 1.0 : i >= d1 ? 0.0 : 0.5 + 0.5 * cos(M_PI * (i - d0) / (double)(d1 - d0));
+                h[i] = (float)(bs->ir[k][e][i] * (w + lvl * (1.0 - w)));
+            }
+            if (k == BS_FL || k == BS_FR)
+                for (int i = 0; i < len; i++) cen[e][i] += h[i];
+            if (used[k]) irs[2 * slot_in[k] + e] = h;
+            else free(h);
+        }
+    }
+    // level (and the equaliser): the front pair together, power over the two ears, on the fitting grid
+    if (ok) {
+        int nf = 1;
+        while (nf < len || nf < (int)(fs / 0.8)) nf <<= 1;
+        RFFT *f = rfft_create(nf);
+        float *x = calloc(nf, sizeof(float)), *re = malloc(sizeof(float) * (nf / 2 + 1)),
+              *im = malloc(sizeof(float) * (nf / 2 + 1));
+        double *pw = calloc(nf / 2 + 1, sizeof(double));
+        ok = f && x && re && im && pw;
+        for (int e = 0; e < 2 && ok; e++) {
+            memcpy(x, cen[e], sizeof(float) * len);
+            rfft_fwd(f, x, re, im);
+            for (int k = 0; k <= nf / 2; k++) pw[k] += 0.5 * ((double)re[k] * re[k] + (double)im[k] * im[k]);
+        }
+        if (ok) {
+            static double raw_db[NG], sm[NG], want[NG];
+            double bin = fs / nf;
+            for (int gi = 0; gi < NG; gi++) {
+                double fr = grid_f(gi);
+                if (fr >= 0.45 * fs) { raw_db[gi] = raw_db[gi > 0 ? gi - 1 : 0]; continue; }
+                int a = (int)floor(fr * pow(2.0, -1.0 / 72) / bin), b = (int)ceil(fr * pow(2.0, 1.0 / 72) / bin);
+                if (b > nf / 2) b = nf / 2;
+                double e = 0;
+                int n = 0;
+                for (int k = a; k <= b; k++) { e += pw[k]; n++; }
+                raw_db[gi] = 10 * log10((n ? e / n : pw[(int)lround(fr / bin)]) + 1e-20);
+            }
+            double mid;
+            smooth_third(raw_db, sm, fs, &mid);
+            v->out_gain = (float)pow(10.0, -mid / 20.0);
+            if (s->brir_eq) {
+                for (int gi = 0; gi < NG; gi++) want[gi] = mid - sm[gi];
+                fit_bands(want, fs, v->eq);
+                v->neq = NEQ;
+            }
+        }
+        rfft_free(f);
+        free(x); free(re); free(im); free(pw);
+    }
+    free(cen[0]);
+    free(cen[1]);
+    int block = fs > 50000 ? 2048 : 1024;
+    if (ok) v->conv = bconv_create(nin, block, len, (const float *const *)irs);
+    for (int k = 0; k < 2 * BS_SLOTS; k++) free(irs[k]);
+    if (!ok || !v->conv) return 0;
+    v->lfe_len = block;
+    v->lfe_buf = calloc(block, sizeof(float));
+    if (!v->lfe_buf) return 0;
+    v->prime = block;
+    return 1;
+}
+
+static Virt *virt_design(double fs, const HPSettings *s, uint64_t mask, int nch, const BrirSet *bs) {
     Virt *v = calloc(1, sizeof(Virt));
     if (!v) return NULL;
     v->fs = fs;
@@ -345,6 +473,16 @@ static Virt *virt_design(double fs, const HPSettings *s, uint64_t mask, int nch)
         if (v->lay.lfe >= 0) v->dmL[v->lay.lfe] = v->dmR[v->lay.lfe] = v->lfe_gain;
         if (nch == 1 && v->lay.n == 1) v->dmL[0] = v->dmR[0] = 1.0f;   // mono: both ears
         return v;
+    }
+    if (s->model == 1 && bs) {
+        if (virt_design_brir(v, fs, s, bs)) return v;
+        // couldn't (memory): the modelled room
+        bconv_free(v->conv);
+        v->conv = NULL;
+        free(v->lfe_buf);
+        v->lfe_buf = NULL;
+        v->neq = 0;
+        v->prime = 0;
     }
     const Room *R = &ROOMS[s->room < 0 ? 0 : s->room > 2 ? 2 : s->room];
     double lvl = (s->room_pct < 0 ? 0 : s->room_pct > 100 ? 100 : s->room_pct) / 100.0;
@@ -490,6 +628,27 @@ static inline void virt_run(Virt *v, const float *x, int nch, float *ol, float *
         *or_ = r;
         return;
     }
+    if (v->conv) {
+        float ins[BS_SLOTS], o2[2];
+        int nc = nch < MAXSPK + 1 ? nch : MAXSPK + 1;
+        for (int j = 0; j < v->nin; j++) {
+            float a = 0;
+            for (int c = 0; c < nc; c++) a += v->route[j][c] * x[c];
+            ins[j] = a;
+        }
+        bconv_push(v->conv, ins, o2);
+        for (int k = 0; k < v->neq; k++) {
+            o2[0] = (float)bq_run(&v->eq[k], v->ez[0][k], o2[0]);
+            o2[1] = (float)bq_run(&v->eq[k], v->ez[1][k], o2[1]);
+        }
+        float lfe = v->lfe_buf[v->lfe_pos];
+        v->lfe_buf[v->lfe_pos] = v->lay.lfe >= 0 && v->lay.lfe < nch ? v->lfe_gain * x[v->lay.lfe] : 0.0f;
+        if (++v->lfe_pos >= v->lfe_len) v->lfe_pos = 0;
+        if (v->prime > 0) v->prime--;
+        *ol = o2[0] * v->out_gain + lfe;
+        *or_ = o2[1] * v->out_gain + lfe;
+        return;
+    }
     int wp = v->wp;
     for (int s = 0; s < v->lay.n; s++) {
         int c = v->lay.chan[s];
@@ -569,7 +728,13 @@ struct HPChain {
     float peak;
     int limited;
     int surround_seen;      // sound on a channel other than front left / right since the last hp_surround_seen()
+    BrirSet *brir;          // the BRIR set (under lock; designs hold a reference while they use it)
 };
+
+static BrirSet *get_brir(HPChain *c) {   // under c->lock
+    brir_ref(c->brir);
+    return c->brir;
+}
 
 HPChain *hp_create(int rate) {
     HPChain *c = calloc(1, sizeof(HPChain));
@@ -578,10 +743,10 @@ HPChain *hp_create(int rate) {
     pthread_mutex_init(&c->lock, NULL);
     c->vinyl = pc_loud_create((int)c->fs);
     c->loud = pc_loud_create((int)c->fs);
-    HPSettings off = {0, 1, 70, 0};
+    HPSettings off = {0, 1, 70, 0, 0, 1};
     c->mask = 0x3;
     c->nch = 2;
-    c->v = virt_design(c->fs, &off, c->mask, c->nch);
+    c->v = virt_design(c->fs, &off, c->mask, c->nch, NULL);
     c->cur = off;
     c->lim_g = 1.0f;
     c->lim_rel = (float)exp(-1.0 / (0.25 * c->fs));
@@ -596,6 +761,7 @@ void hp_free(HPChain *c) {
     virt_free(c->v);
     virt_free(c->vnext);
     virt_free(c->pend_virt);
+    brir_unref(c->brir);
     pthread_mutex_destroy(&c->lock);
     free(c);
 }
@@ -609,13 +775,18 @@ void hp_set(HPChain *c, const HPSettings *s, const PCLoudness *l) {
     if (n.room_pct > 100) n.room_pct = 100;
     if (!(n.bass_db >= -12)) n.bass_db = n.bass_db > 12 ? 12 : (n.bass_db == n.bass_db ? -12 : 0);
     if (n.bass_db > 12) n.bass_db = 12;
+    n.model = n.model == 1;
+    n.brir_eq = n.brir_eq != 0;
     pthread_mutex_lock(&c->lock);
     int redesign = !c->have_cur || n.virt != c->cur.virt ||
-                   (n.virt && (n.room != c->cur.room || n.room_pct != c->cur.room_pct));
+                   (n.virt && (n.room != c->cur.room || n.room_pct != c->cur.room_pct || n.model != c->cur.model ||
+                               (n.model && n.brir_eq != c->cur.brir_eq)));
     uint64_t mask = c->mask;
     int nch = c->nch;
+    BrirSet *bs = redesign ? get_brir(c) : NULL;
     pthread_mutex_unlock(&c->lock);
-    Virt *nv = redesign ? virt_design(c->fs, &n, mask, nch) : NULL;   // outside the lock: it takes a few ms
+    Virt *nv = redesign ? virt_design(c->fs, &n, mask, nch, bs) : NULL;   // outside the lock: it takes a few ms
+    brir_unref(bs);
     pthread_mutex_lock(&c->lock);
     c->pend = n;
     c->pend_loud = *l;
@@ -659,8 +830,10 @@ static void relayout(HPChain *c, int nch, uint64_t mask) {
     HPSettings s = c->cur;
     virt_free(c->pend_virt);
     c->pend_virt = NULL;
+    BrirSet *bs = get_brir(c);
     pthread_mutex_unlock(&c->lock);
-    Virt *nv = virt_design(c->fs, &s, mask, nch);
+    Virt *nv = virt_design(c->fs, &s, mask, nch, bs);
+    brir_unref(bs);
     if (!nv) return;
     // the running designs expect the old channel count: switch at once (a layout change comes with a new stream)
     virt_free(c->v);
@@ -706,10 +879,11 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
             virt_run(c->v, x, nch, &l, &r);
             if (c->vnext) {
                 float l2, r2, t = (float)c->fade / FADE;
+                int ready = c->vnext->prime == 0;   // a convolution's first block is still silence
                 virt_run(c->vnext, x, nch, &l2, &r2);
                 l += t * (l2 - l);
                 r += t * (r2 - r);
-                if (++c->fade >= FADE) {
+                if (ready && ++c->fade >= FADE) {
                     virt_free(c->v);
                     c->v = c->vnext;
                     c->vnext = NULL;
@@ -746,6 +920,31 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
             if (ov > c->peak) c->peak = ov;
         }
     }
+}
+
+int hp_set_brir(HPChain *c, const float *data, int nch, int frames, int rate, char *err, int errlen) {
+    if (!c || !data) { snprintf(err, errlen, "no data"); return -1; }
+    BrirSet *bs = brir_parse(data, nch, frames, rate, (int)c->fs, err, errlen);
+    if (!bs) return -1;
+    pthread_mutex_lock(&c->lock);
+    BrirSet *old = c->brir;
+    c->brir = bs;
+    int redesign = c->have_cur && c->cur.virt && c->cur.model == 1;
+    HPSettings s = c->cur;
+    uint64_t mask = c->mask;
+    int nch2 = c->nch;
+    BrirSet *use = redesign ? get_brir(c) : NULL;
+    pthread_mutex_unlock(&c->lock);
+    brir_unref(old);
+    if (redesign) {
+        Virt *nv = virt_design(c->fs, &s, mask, nch2, use);
+        brir_unref(use);
+        pthread_mutex_lock(&c->lock);
+        if (nv && nv->nch == c->nch) { virt_free(c->pend_virt); c->pend_virt = nv; }
+        else virt_free(nv);
+        pthread_mutex_unlock(&c->lock);
+    }
+    return 0;
 }
 
 void hp_process(HPChain *c, float *buf, int frames) { hp_process_mc(c, buf, 2, 0x3, buf, frames); }

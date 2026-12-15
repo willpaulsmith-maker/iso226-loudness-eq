@@ -56,6 +56,9 @@ final class PlayerEngine {
     private volatile float volDb;
     private volatile boolean settingsDirty = true;
     private volatile boolean ffmpegFirst = true;
+    private volatile Brir.Data brir;          // the BRIR set (the engine takes it at the next block)
+    private volatile boolean brirDirty = false;
+    volatile String brirError = null;
 
     PlayerEngine(Context c, Listener l) { ctx = c.getApplicationContext(); listener = l; }
 
@@ -65,6 +68,12 @@ final class PlayerEngine {
         this.volDb = volumeDb;
         this.ffmpegFirst = ffmpegFirst;
         settingsDirty = true;
+    }
+
+    /** A new BRIR set (null: none; the measured model then falls back to the modelled room). */
+    void brir(Brir.Data d) {
+        brir = d;
+        brirDirty = true;
     }
 
     void start(Track t, long startMs, boolean play) {
@@ -315,6 +324,7 @@ final class PlayerEngine {
             channels = ch;
             engine = Native.create(r);
             settingsDirty = true;
+            brirDirty = true;
         }
         format = String.format(Locale.UK, "%s · %s kHz · %s", label, khz(r), layoutName(ch));
     }
@@ -339,6 +349,14 @@ final class PlayerEngine {
     /** One decoded block through the engine to the output; throws Interrupted on stop or seek. */
     private void deliver(float[] fin, int frames) throws Interrupted {
         if (engine == 0 || frames <= 0) return;
+        Brir.Data b = brir;
+        if (brirDirty && b != null) {   // before the settings, so a measured room starts with its set
+            brirDirty = false;
+            long t0 = System.nanoTime();
+            String err = Native.setBrir(engine, b.pcm, b.ch, b.rate);
+            brirError = err;
+            Log.i(TAG, "brir: " + (err == null ? b.describe() : err) + String.format(Locale.UK, " (%.0f ms)", (System.nanoTime() - t0) / 1e6));
+        }
         if (settingsDirty && hp != null) {
             settingsDirty = false;
             Native.set(engine, hp, loud, volDb);

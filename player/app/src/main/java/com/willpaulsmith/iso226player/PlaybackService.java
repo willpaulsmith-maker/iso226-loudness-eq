@@ -216,7 +216,14 @@ public class PlaybackService extends Service {
         updateState();
     }
 
+    private String brirKey = null;   // the BRIR file the engine has ("" = built in)
+
     void pushSettings() {
+        String key = prefs.getString(Prefs.BRIR_URI, "");
+        if (!key.equals(brirKey) && !starter.isShutdown()) {   // load it away from the main thread; the engine picks it up
+            brirKey = key;
+            starter.execute(() -> engine.brir(Brir.current(this)));
+        }
         lastVol = Prefs.volumeDb(this);
         engine.settings(Prefs.virt(this), Prefs.loudness(this), lastVol, prefs.getInt(Prefs.DECODER, 0) == 0);
     }

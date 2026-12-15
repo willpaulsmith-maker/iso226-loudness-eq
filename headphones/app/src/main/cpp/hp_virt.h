@@ -15,6 +15,10 @@
 //     room, decorrelated left and right ear outputs.
 //   * The direct + early mix is levelled so a centred mono signal comes out at 0 dB in the mids, and a
 //     high shelf evens out the head model's top-end loss for it.
+// BRIR model (HPSettings.model 1): each speaker is convolved with a measured (or any) binaural room impulse
+// response pair from the set given to hp_set_brir (hp_brir.h for the file layouts); room_pct scales everything
+// after the first 2.5 ms (the direct sound), and the set is levelled (and optionally equalised) so a centred mono
+// signal comes out at 0 dB. It adds 1024 samples of latency (2048 above 50 kHz). Without a set, the modelled room.
 // Room sizes: 0 small (study), 1 medium (living room), 2 large (hall). Changing a setting crossfades
 // from the old design to the new one over ~85 ms.
 #ifndef HP_VIRT_H
@@ -31,6 +35,9 @@ typedef struct {
     int room;            // 0 small, 1 medium, 2 large
     int room_pct;        // 0..100: level of the room (reflections + reverb); 0 = head model only
     float bass_db;       // -12..+12: low shelf at 100 Hz
+    int model;           // room model: 0 modelled (head model + reflections + reverb), 1 BRIR (hp_set_brir's set)
+    int brir_eq;         // BRIR: equalise so a centred mono signal comes out flat (off for sets already made
+                         // for your own headphones, e.g. Impulcifer's with headphone compensation)
 } HPSettings;
 
 typedef struct HPChain HPChain;
@@ -39,6 +46,9 @@ HPChain *hp_create(int rate);
 void hp_free(HPChain *c);
 // Thread-safe against hp_process (applied at the start of the next block).
 void hp_set(HPChain *c, const HPSettings *s, const PCLoudness *l);
+// The BRIR set (interleaved float, nch 14 / 16 / 4, see hp_brir.h), resampled to the chain's rate. Returns 0, or -1
+// with a message in err (the previous set stays). Thread-safe; a running BRIR design crossfades to the new set.
+int hp_set_brir(HPChain *c, const float *data, int nch, int frames, int rate, char *err, int errlen);
 // Interleaved float stereo, in place.
 void hp_process(HPChain *c, float *buf, int frames);
 // Any layout in (nch interleaved channels, WAVE channel bits in `mask`, 0 = the usual layout for nch: 6 = 5.1,

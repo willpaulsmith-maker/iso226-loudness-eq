@@ -34,27 +34,35 @@ adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
 # name:decoder (0 FFmpeg first, 1 Android's first)
-# name:decoder[:heavy] (decoder 0 FFmpeg first, 1 Android's first; heavy = large room, loudness, vinyl with wow)
+# name:decoder[:options] (decoder 0 FFmpeg first, 1 Android's first; options, joined by +: heavy = large room,
+# loudness, vinyl with wow; brir = the measured room model, BRIR convolution)
 for spec in t44_heavy.flac:0:heavy t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1 \
             t96.flac:0 t192.flac:0 t96_51.flac:0 t192_51.flac:0 t192.flac:1 t96_51noise.flac:0 t192_51noise.flac:0 \
-            t96_51.flac:0:heavy t192_51.flac:0:heavy t44_heavy.flac:0:heavy; do
-  f=${spec%%:*}; rest=${spec#*:}; dec=${rest%%:*}; heavy=false; [ "${rest#*:}" = heavy ] && heavy=true
+            t96_51.flac:0:heavy t192_51.flac:0:heavy t44_heavy.flac:0:heavy \
+            t.flac:0:brir t.mp3:1:brir t51.flac:0:brir t96_51.flac:0:heavy+brir t192_51.flac:0:heavy+brir t192.flac:0:brir \
+            t44_heavy.flac:0:heavy+brir; do
+  f=${spec%%:*}; rest=${spec#*:}; dec=${rest%%:*}; opts=; [ "$rest" != "$dec" ] && opts=${rest#*:}
+  heavy=false; model=0
+  case "+$opts+" in *+heavy+*) heavy=true;; esac
+  case "+$opts+" in *+brir+*) model=1;; esac
   dir=/sdcard/Music
   adb push "$D/$f" $dir/$f >/dev/null
   case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; *.mka) mt=audio/x-matroska;; esac
   adb shell am force-stop $PKG
   adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -t $mt -d file://$dir/$f --ei decoder $dec --ez heavy $heavy -n $PKG/.MainActivity >/dev/null
+  adb shell am start -a android.intent.action.VIEW -t $mt -d file://$dir/$f --ei decoder $dec --ez heavy $heavy --ei model $model -n $PKG/.MainActivity >/dev/null
   sleep 9
   PID=$(adb shell pidof $PKG | tr -d '\r')
   cpu=$(adb shell top -b -n 1 -H -p $PID 2>/dev/null | awk '/ decode /{print $9 "%"; exit}')
   LOG=$(adb logcat -d -s ISO226Player:V)
-  echo "---- $f ($([ $dec = 0 ] && echo "FFmpeg first" || echo "Android's decoders first")$($heavy && echo ", large room + loudness + vinyl"))"
-  echo "$LOG" | grep -E "format|diag:|playback|Exception|decoder|output:" | tail -8
+  echo "---- $f ($([ $dec = 0 ] && echo "FFmpeg first" || echo "Android's decoders first")$($heavy && echo ", large room + loudness + vinyl")$([ $model = 1 ] && echo ", measured room (BRIR)"))"
+  echo "$LOG" | grep -E "format|diag:|playback|Exception|decoder|output:|brir:" | tail -9
   last=$(echo "$LOG" | grep "diag:" | tail -1)
   played=$(echo "$last" | sed -n 's/.*played \([0-9.]*\) s.*/\1/p')
   under=$(echo "$last" | sed -n 's/.*, \([0-9]*\) underruns.*/\1/p')
-  if echo "$last" | grep -q "output playing" && echo "$last" | grep -q "out -" && [ "${under:-99}" -le 2 ] && \
+  brirok=true
+  [ $model = 1 ] && ! echo "$LOG" | grep -q "brir: Built in" && brirok=false   # the set reached the engine
+  if $brirok && echo "$last" | grep -q "output playing" && echo "$last" | grep -q "out -" && [ "${under:-99}" -le 2 ] && \
      awk -v p="${played:-0}" 'BEGIN { exit !(p >= 3.0) }'; then
     echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p'), ${under} underruns, decode thread ${cpu:-?} CPU, $(echo "$last" | sed -n 's/.*output playing, \([0-9]*\) Hz.*/\1/p') Hz"
   else

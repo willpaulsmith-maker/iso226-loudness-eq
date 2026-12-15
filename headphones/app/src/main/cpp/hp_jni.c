@@ -43,13 +43,14 @@ JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_free(JNIEnv *env, jc
     hp_free((HPChain *)(intptr_t)h);
 }
 
-// hp: virt, room, room_pct, bass (dB)
+// hp: virt, room, room_pct, bass (dB) [, model (0 modelled, 1 BRIR), brir_eq]
 JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_set(JNIEnv *env, jclass cls, jlong h, jintArray hp,
                                                                 jintArray loud, jfloat vol) {
     (void)cls;
-    jint v[4] = {0};
-    (*env)->GetIntArrayRegion(env, hp, 0, 4, v);
-    HPSettings s = {v[0], v[1], v[2], (float)v[3]};
+    jint v[6] = {0, 1, 70, 0, 0, 1};
+    jsize n = (*env)->GetArrayLength(env, hp);
+    (*env)->GetIntArrayRegion(env, hp, 0, n < 6 ? n : 6, v);
+    HPSettings s = {v[0], v[1], v[2], (float)v[3], v[4], v[5]};
     PCLoudness l;
     to_loud(env, loud, vol, &l);
     hp_set((HPChain *)(intptr_t)h, &s, &l);
@@ -129,4 +130,19 @@ JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_processLayout(JNIEnv
         (*env)->ReleasePrimitiveArrayCritical(env, out, o, 0);
     }
     (*env)->ReleasePrimitiveArrayCritical(env, in, i, JNI_ABORT);
+}
+
+// The BRIR set: interleaved float, ch channels (14 HeSuVi, 16 Impulcifer hrir.wav, 4 stereo pair) at rate.
+// Returns null, or why it couldn't be used.
+JNIEXPORT jstring JNICALL Java_com_willpaulsmith_hpvirt_Native_setBrir(JNIEnv *env, jclass cls, jlong h, jfloatArray data,
+                                                                      jint ch, jint rate) {
+    (void)cls;
+    char err[300] = "";
+    jsize n = (*env)->GetArrayLength(env, data);
+    float *d = (*env)->GetFloatArrayElements(env, data, NULL);
+    if (!d) return (*env)->NewStringUTF(env, "out of memory");
+    int r = ch > 0 ? hp_set_brir((HPChain *)(intptr_t)h, d, ch, n / ch, rate, err, sizeof err) : -1;
+    (*env)->ReleaseFloatArrayElements(env, data, d, JNI_ABORT);
+    if (r == 0) return NULL;
+    return (*env)->NewStringUTF(env, err[0] ? err : "unusable file");
 }

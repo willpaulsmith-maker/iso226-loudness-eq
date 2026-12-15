@@ -29,7 +29,8 @@ tested by `headphones/tests/engine_tests.py` on every build.
 ## ISO 226 Player (Android)
 **[bin/ISO226Player-Android.apk](bin/ISO226Player-Android.apk)** (Android 10+, no root, no adb), built from `player/`;
 **[manual](docs/ISO226_Player_Manual.md)**. A music player (FLAC, MP3, M4A, WAV, Ogg, Opus, and with FFmpeg DSD, APE, WavPack, TrueHD, DTS, WMA and more; stereo and 5.1/7.1) with album art and
-the Headphone Virtualiser's engine built in: virtual speakers in a small, medium or large room on or off, bass, ISO 226 loudness
+the Headphone Virtualiser's engine built in: virtual speakers in a small, medium or large room, or a measured room (full BRIR
+convolution: a built-in set, or your own HeSuVi / Impulcifer WAV), on or off, bass, ISO 226 loudness
 (adapting to the volume or fixed) and the Vinyl feel. It compiles the same C engine (`headphones/app/src/main/cpp`).
 
 ## Layout
