@@ -1,4 +1,4 @@
-# ISO 226 Loudness for Android — user manual (version 1.2)
+# ISO 226 Loudness for Android — user manual (version 1.2; Car edition 1.0)
 
 System-wide loudness compensation for Android 10 and later: at low volume the ear loses bass first, and
 treble to a lesser extent (the ISO 226 equal-loudness curves, the modern Fletcher-Munson curves). The app
@@ -37,6 +37,31 @@ your browser or file manager when Android asks.
 
 Only one app can use Android's system-wide audio effect at a time: turn off other equaliser apps (and your
 phone's own sound effects, if it has an option for them) if the filter has no effect.
+
+## Car edition (for Android Auto)
+
+**Download:** [bin/ISO226Loudness-Android-Car.apk](../bin/ISO226Loudness-Android-Car.apk). A separate app, *ISO 226
+Loudness Car*, built from the same code: it installs alongside the standard one (use one or the other, not both at
+once, as only one can process the sound). Everything above works the same, plus:
+
+- **Per-app mode** (on by default): the filter goes on each music app's own sound rather than on the phone's output,
+  so it travels with the music wherever Android sends it, Android Auto included. The standard app's single effect on
+  the phone's output may not reach Android Auto, depending on the phone. Apps that announce themselves to equaliser
+  apps (many music players do) are processed straight away. For every app, run this once from a computer with adb
+  (USB debugging on); the app shows it with a Copy button:
+
+  ```
+  adb shell pm grant com.willpaulsmith.iso226loudness.car android.permission.DUMP
+  ```
+
+  The status line names the apps being processed. Apps that refuse audio effects play unprocessed.
+- **Use a fixed listening level in the car** (on by default): while Android Auto is connected (Android is then in car
+  mode), the **Listening level in the car** slider is used in place of the phone's volume, because the car's own volume
+  knob can't be seen from the phone. Set it to how loud you usually listen when driving (75 dB SPL to start). Out of the
+  car, the usual setting (following the volume buttons, or the fixed level) comes back by itself. The screen shows
+  whether the phone is in the car now.
+- The app's screen stays on the phone: Android Auto only shows certain kinds of app (music players, maps, messaging)
+  on the car's display.
 
 ## About tab
 

@@ -10,7 +10,9 @@ Open it, tick your devices and press Attach. **[User manual (PDF)](docs/ISO226_L
 
 
 ## Android
-**[bin/ISO226Loudness-Android.apk](bin/ISO226Loudness-Android.apk)** (Android 10+, no root), built from `android/`;
+**[bin/ISO226Loudness-Android.apk](bin/ISO226Loudness-Android.apk)** (Android 10+, no root), built from `android/`, and the
+**Car edition** **[bin/ISO226Loudness-Android-Car.apk](bin/ISO226Loudness-Android-Car.apk)** (per-app mode, so the filter reaches
+Android Auto, and a fixed listening level while in the car);
 **[Android manual](docs/ISO226_Loudness_Android_Manual.md)**. 1.2 (2026-12-15): the treble above 12.5 kHz is a choice
 (fade, hold, or continue the slope up to the bass boost), Vinyl amount goes to 300 % with the Windows v25 tone, and the
 About tab has an Open the user manual button.

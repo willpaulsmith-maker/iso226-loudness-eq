@@ -40,23 +40,24 @@ jobs:
             echo "no release key in the secrets: signing with a debug key"
           fi
       - name: Build
-        run: gradle -p android --no-daemon assembleRelease
+        run: gradle -p android --no-daemon assembleStandardRelease assembleCarRelease
       - name: Name the APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk out/ISO226Loudness-Android.apk
+          cp android/app/build/outputs/apk/standard/release/app-standard-release.apk out/ISO226Loudness-Android.apk
+          cp android/app/build/outputs/apk/car/release/app-car-release.apk out/ISO226Loudness-Android-Car.apk
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: ISO226Loudness-Android
-          path: out/ISO226Loudness-Android.apk
+          path: out/*.apk
       - name: Commit the APK to bin/ (as the Windows exes are kept)
         if: github.event_name == 'push' && github.ref == 'refs/heads/android'
         run: |
           git pull --rebase -q origin android
-          cp out/ISO226Loudness-Android.apk bin/ISO226Loudness-Android.apk
+          cp out/ISO226Loudness-Android.apk out/ISO226Loudness-Android-Car.apk bin/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bin/ISO226Loudness-Android.apk
+          git add bin/ISO226Loudness-Android.apk bin/ISO226Loudness-Android-Car.apk
           git diff --cached --quiet || git commit -m "Android APK built from ${GITHUB_SHA::7} [skip ci]"
           git push

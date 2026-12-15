@@ -23,6 +23,25 @@ final class Prefs {
     static final String VINYL = "vinyl";
     static final String VINYL_AMT = "vinyl_amount";
     static final String BOOT = "start_at_boot";
+    // car edition
+    static final String PER_APP = "per_app";          // the filter on each app's session (follows the music to Android Auto)
+    static final String CAR_AUTO = "car_auto";        // a fixed level while Android is in car mode (Android Auto)
+    static final String CAR_LISTEN = "car_listen";
+
+    /** Android is in car mode (Android Auto is connected). */
+    static boolean inCar(Context c) {
+        android.app.UiModeManager um = c.getSystemService(android.app.UiModeManager.class);
+        return um != null && um.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_CAR;
+    }
+
+    /** The car level is in use now. */
+    static boolean carLevelNow(Context c) {
+        return BuildConfig.CAR && get(c).getBoolean(CAR_AUTO, true) && inCar(c);
+    }
+
+    static boolean perApp(Context c) {
+        return BuildConfig.CAR && get(c).getBoolean(PER_APP, true);
+    }
 
     static SharedPreferences get(Context c) {
         return c.getSharedPreferences("settings", Context.MODE_PRIVATE);
@@ -51,6 +70,7 @@ final class Prefs {
 
     static double currentListen(Context c) {
         SharedPreferences s = get(c);
+        if (carLevelNow(c)) return s.getInt(CAR_LISTEN, 75);   // the car's own volume knob can't be seen
         if (!s.getBoolean(FOLLOW, true)) return s.getInt(LISTEN, 60);
         return Math.max(0.0, s.getInt(MAX_SPL, 100) + volumeDb(c));
     }

@@ -46,6 +46,16 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
     private String lastNotice = "";
 
     private final Runnable applyNow = this::apply;
+    private AppSessions sessions;            // per-app mode (car edition)
+    private BroadcastReceiver sessionReceiver, carReceiver;
+    private final java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Runnable pollSessions = new Runnable() {
+        @Override public void run() {
+            AppSessions s = sessions;
+            if (s != null) worker.execute(() -> { s.poll(); handler.post(applyNow); });
+            handler.postDelayed(this, 2000);
+        }
+    };
 
     static void start(Context c) {
         c.startForegroundService(new Intent(c, LoudnessService.class));
@@ -91,6 +101,33 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
         };
         am.registerAudioDeviceCallback(deviceCallback, handler);
 
+        if (BuildConfig.CAR) {
+            // music players announce their sessions for equaliser apps (per-app mode without the adb step)
+            sessionReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    AppSessions s = sessions;
+                    if (s == null) return;
+                    int sid = i.getIntExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, 0);
+                    String pkg = i.getStringExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME);
+                    boolean open = android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION.equals(i.getAction());
+                    worker.execute(() -> { s.announce(sid, pkg, open); s.poll(); handler.post(applyNow); });
+                }
+            };
+            IntentFilter sf = new IntentFilter(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION);
+            sf.addAction(android.media.audiofx.AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sessionReceiver, sf, Context.RECEIVER_EXPORTED);
+            else registerReceiver(sessionReceiver, sf);
+            // car mode in and out (Android Auto): the car level
+            carReceiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) { schedule(); }
+            };
+            IntentFilter cf = new IntentFilter(android.app.UiModeManager.ACTION_ENTER_CAR_MODE);
+            cf.addAction(android.app.UiModeManager.ACTION_EXIT_CAR_MODE);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(carReceiver, cf, Context.RECEIVER_EXPORTED);
+            else registerReceiver(carReceiver, cf);
+            handler.post(pollSessions);
+        }
+
         apply();
     }
 
@@ -109,7 +146,10 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
         try { unregisterReceiver(volumeReceiver); } catch (RuntimeException ignored) { }
         getContentResolver().unregisterContentObserver(volumeObserver);
         am.unregisterAudioDeviceCallback(deviceCallback);
+        if (sessionReceiver != null) try { unregisterReceiver(sessionReceiver); } catch (RuntimeException ignored) { }
+        if (carReceiver != null) try { unregisterReceiver(carReceiver); } catch (RuntimeException ignored) { }
         releaseEffect();
+        worker.shutdown();
         status = "Off";
         currentListen = -1;
         super.onDestroy();
@@ -119,7 +159,10 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
     public IBinder onBind(Intent intent) { return null; }
 
     @Override
-    public void onSharedPreferenceChanged(SharedPreferences s, String key) { schedule(); }
+    public void onSharedPreferenceChanged(SharedPreferences s, String key) {
+        if (Prefs.PER_APP.equals(key)) createEffect();   // switching between the output mix and per-app
+        schedule();
+    }
 
     /** Coalesces bursts (a slider being dragged, several volume events) into one update. */
     private void schedule() {
@@ -133,8 +176,35 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
         return new DynamicsProcessing.Limiter(true, true, 0, 1f, 120f, 10f, -1f, 0f);
     }
 
+    private static DynamicsProcessing.Config config() {
+        final int n = Dsp.CUTOFF.length;
+        DynamicsProcessing.Config.Builder b = new DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, 2,
+                true, n,        // pre-EQ: the curve
+                false, 1,       // multiband compressor: not used
+                false, 1,       // post-EQ: not used
+                true);          // limiter
+        b.setPreferredFrameDuration(10f);
+        DynamicsProcessing.Eq eq = new DynamicsProcessing.Eq(true, true, n);
+        for (int i = 0; i < n; ++i) eq.setBand(i, new DynamicsProcessing.EqBand(true, Dsp.CUTOFF[i], 0f));
+        b.setPreEqAllChannelsTo(eq);
+        b.setLimiterAllChannelsTo(limiter());
+        return b.build();
+    }
+
     private void createEffect() {
         releaseEffect();
+        if (Prefs.perApp(this)) {
+            // per-app mode: an effect on each playing app's session (see AppSessions), none on the output mix
+            sessions = new AppSessions(this, sid -> {
+                DynamicsProcessing d = new DynamicsProcessing(Integer.MAX_VALUE, sid, config());
+                d.setEnabled(true);
+                return d;
+            });
+            AppSessions s = sessions;
+            worker.execute(() -> { s.poll(); handler.post(applyNow); });
+            return;
+        }
         final int n = Dsp.CUTOFF.length;
         try {
             DynamicsProcessing.Config.Builder b = new DynamicsProcessing.Config.Builder(
@@ -162,6 +232,11 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
     }
 
     private void releaseEffect() {
+        if (sessions != null) {
+            AppSessions s = sessions;
+            sessions = null;
+            s.releaseAll();
+        }
         if (dp != null) {
             try { dp.setEnabled(false); } catch (RuntimeException ignored) { }
             dp.release();
@@ -172,17 +247,10 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
     private void apply() {
         Dsp.Params p = Prefs.params(this);
         currentListen = p.listen;
+        if (sessions != null) { applyPerApp(p); return; }
         if (dp == null) return;
         try {
-            float[] g = Dsp.bandGains(p);
-            float peak = 0f;
-            for (int i = 0; i < g.length; ++i) {
-                dp.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, Dsp.CUTOFF[i], g[i]));
-                peak = Math.max(peak, g[i]);
-            }
-            // Keep overall level off: turn everything down by the biggest boost, so nothing needs limiting
-            boolean keep = Prefs.get(this).getBoolean(Prefs.KEEP, true);
-            dp.setInputGainAllChannelsTo(keep ? 0f : -peak);
+            setGains(dp, p);
             if (!dp.hasControl()) {
                 status = "Another app (an equaliser?) is using the system audio effect, so this one is inactive";
             } else {
@@ -196,13 +264,45 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
         updateNotice(status);
     }
 
+    /** The curve into one effect; returns nothing, throws on a failed update. */
+    private void setGains(DynamicsProcessing d, Dsp.Params p) {
+        float[] g = Dsp.bandGains(p);
+        float peak = 0f;
+        for (int i = 0; i < g.length; ++i) {
+            d.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, Dsp.CUTOFF[i], g[i]));
+            peak = Math.max(peak, g[i]);
+        }
+        // Keep overall level off: turn everything down by the biggest boost, so nothing needs limiting
+        boolean keep = Prefs.get(this).getBoolean(Prefs.KEEP, true);
+        d.setInputGainAllChannelsTo(keep ? 0f : -peak);
+    }
+
+    private void applyPerApp(Dsp.Params p) {
+        int ok = 0;
+        for (DynamicsProcessing d : sessions.effects()) {
+            try { setGains(d, p); ok++; } catch (RuntimeException ignored) { }
+        }
+        java.util.List<String> apps = sessions.apps();
+        StringBuilder names = new StringBuilder();
+        for (String a : apps) {
+            if (names.length() > 0) names.append(", ");
+            try { names.append(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(a, 0))); }
+            catch (Exception e) { names.append(a); }
+        }
+        String level = String.format(java.util.Locale.UK, "listening level %.0f dB SPL%s", p.listen,
+                Prefs.carLevelNow(this) ? " (car level: Android Auto)" : Prefs.get(this).getBoolean(Prefs.FOLLOW, true) ? " (from the volume)" : "");
+        status = "Running per app: " + level + "\n" + (ok == 0 ? "No music app playing yet" : "Processing " + names)
+                + (AppSessions.hasDump(this) ? "" : "\n(Only apps that announce themselves to equalisers: see Setup for all apps)");
+        updateNotice(ok == 0 ? "Per app: waiting for music" : "Per app: " + names);
+    }
+
     // ---------------------------------------------------------------- notification
     private Notification buildNotice(String text) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("ISO 226 Loudness")
+                .setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)

@@ -14,6 +14,26 @@ android {
         versionName '1.2'
     }
 
+    // Two apps from the same code: the standard one, and the car edition (its own app id, so both can be
+    // installed), which adds per-app mode (so the filter follows the music to Android Auto) and a car level.
+    buildFeatures { buildConfig true }
+    flavorDimensions 'edition'
+    productFlavors {
+        standard {
+            dimension 'edition'
+            resValue 'string', 'app_name', 'ISO 226 Loudness'
+            buildConfigField 'boolean', 'CAR', 'false'
+        }
+        car {
+            dimension 'edition'
+            applicationIdSuffix '.car'
+            versionCode 1
+            versionName '1.0'
+            resValue 'string', 'app_name', 'ISO 226 Loudness Car'
+            buildConfigField 'boolean', 'CAR', 'true'
+        }
+    }
+
     // The signing key comes from the repository's Actions secrets (see .github/workflows/android.yml);
     // a local build without them falls back to the debug key.
     signingConfigs {

@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private LinearLayout col;
     private GraphView graph;
-    private TextView status, followInfo;
+    private TextView status, followInfo, carInfo, dumpInfo;
     private View followGroup, fixedGroup;
     private View vinylGroup;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException ignored) { }
-        about.setText("ISO 226 Loudness\n\nVersion " + version);
+        about.setText(getString(R.string.app_name) + "\n\nVersion " + version);
         about.setTextSize(18);
         Button manual = new Button(this);
         manual.setText("Open the user manual");
@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
         tAbout.setAlpha(0.55f);
 
         TextView title = new TextView(this);
-        title.setText("ISO 226 Loudness");
+        title.setText(getString(R.string.app_name));
         title.setTextSize(22);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(title);
@@ -209,6 +209,47 @@ public class MainActivity extends Activity {
                 + "mix the channels, add harmonics or noise, or delay the sound, which Android's system-wide equaliser "
                 + "can't do without a rooted phone.");
 
+        // ---- car edition: Android Auto
+        if (BuildConfig.CAR) {
+            heading("Android Auto");
+            Switch carAuto = addSwitch("Use a fixed listening level in the car", Prefs.CAR_AUTO, true);
+            LinearLayout cg = group();
+            addSlider(cg, "Listening level in the car", "%d dB SPL", Prefs.CAR_LISTEN, 75, 40, 110);
+            carInfo = new TextView(this);
+            cg.addView(carInfo);
+            note(cg, "Used while Android Auto is connected (Android is then in car mode), in place of the phone's volume: "
+                    + "the car's own volume knob can't be seen from the phone. Set it to how loud you usually listen when driving.");
+            carAuto.setOnCheckedChangeListener((v, c) -> {
+                prefs.edit().putBoolean(Prefs.CAR_AUTO, c).apply();
+                cg.setVisibility(c ? View.VISIBLE : View.GONE);
+                refresh();
+            });
+            cg.setVisibility(carAuto.isChecked() ? View.VISIBLE : View.GONE);
+
+            addSwitch("Per-app mode (the filter follows the music to Android Auto)", Prefs.PER_APP, true);
+            note(col, "Puts the filter on each music app's own sound rather than on the phone's output, so it goes with the "
+                    + "music wherever Android sends it, Android Auto included. Apps that announce themselves to equalisers "
+                    + "(many music players do) work straight away; for every app, run this once from a computer with adb "
+                    + "(USB debugging on):");
+            String cmd = "adb shell pm grant " + getPackageName() + " android.permission.DUMP";
+            TextView ct = new TextView(this);
+            ct.setText(cmd);
+            ct.setTypeface(Typeface.MONOSPACE);
+            ct.setTextSize(12);
+            ct.setTextIsSelectable(true);
+            col.addView(ct);
+            Button copy = new Button(this);
+            copy.setText("Copy the command");
+            copy.setOnClickListener(v -> {
+                getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("adb", cmd));
+                android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show();
+            });
+            col.addView(copy);
+            dumpInfo = new TextView(this);
+            col.addView(dumpInfo);
+        }
+
         // ---- other
         heading("Other");
         addSwitch("Start when the phone starts", Prefs.BOOT, false);
@@ -245,6 +286,9 @@ public class MainActivity extends Activity {
                     -Prefs.volumeDb(this), p.listen));
         }
         graph.set(p, true);
+        if (carInfo != null) carInfo.setText(Prefs.inCar(this) ? "Now: in the car (Android Auto), using this level" : "Now: not in the car");
+        if (dumpInfo != null) dumpInfo.setText(AppSessions.hasDump(this)
+                ? "\u2713 Granted: every music app is processed" : "\u2717 Not granted yet: only apps that announce themselves");
     }
 
     private void showModeGroups() {
