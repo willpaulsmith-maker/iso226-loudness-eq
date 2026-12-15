@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(k, "roompct")) s.room_pct = (int)v; else if (!strcmp(k, "bass")) s.bass_db = (float)v;
         else if (!strcmp(k, "loud")) l.enabled = (int)v; else if (!strcmp(k, "listen")) l.listen_db = (int)v;
         else if (!strcmp(k, "ref")) l.ref_db = (int)v; else if (!strcmp(k, "vinyl")) l.vinyl = (int)v;
-        else if (!strcmp(k, "vamount")) l.vinyl_amount_pct = (int)v; else if (!strcmp(k, "treble")) l.treble_mode = (int)v;
+        else if (!strcmp(k, "vamount")) l.vinyl_amount_pct = (int)v; else if (!strcmp(k, "treble")) l.treble_mode = (int)v; else if (!strcmp(k, "vwow")) l.vinyl_wow_pct = (int)v; else if (!strcmp(k, "vnoise")) l.vinyl_noise_pct = (int)v;
         else if (!strcmp(k, "block")) block = (int)v; else if (!strcmp(k, "swap")) swap = (int)v; else if (!strcmp(k, "ch")) ch = (int)v;
     }
     HPChain *c = hp_create(rate);

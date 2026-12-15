@@ -17,12 +17,17 @@ ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=300:d=10,volume=0.25" -ac 6 
 # WavPack in Matroska: Android reads the container (so the file is readable as audio) but has no WavPack decoder, so
 # the player hands it to FFmpeg (and with FFmpeg first, FFmpeg plays it straight away)
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a wavpack "$D/t_wv.mka"
+cp "$D/t.flac" "$D/t44_heavy.flac"
 # high resolution: 24-bit 96 and 192 kHz stereo, 96 and 192 kHz 5.1
 for r in 96000 192000; do
   ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=440:d=10:r=$r,volume=0.25" -f lavfi -i "sine=f=660:d=10:r=$r,volume=0.25" \
     -filter_complex "[0][1]join=inputs=2:channel_layout=stereo" -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000)).flac"
-  ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=10:c=pink:r=$r:a=0.2" -filter_complex "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1" \
+  # 5.1 music-like (compresses like real recordings), and 5.1 noise (incompressible: FLAC's worst case)
+  ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=300:d=10:r=$r,volume=0.25" -f lavfi -i "anoisesrc=d=10:c=pink:r=$r:a=0.02" \
+    -filter_complex "[0][1]amix=inputs=2:normalize=0,asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1" \
     -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000))_51.flac"
+  ffmpeg -nostdin -loglevel error -f lavfi -i "anoisesrc=d=10:c=pink:r=$r:a=0.2" -filter_complex "[0]asplit=6[a][b][c][d][e][f];[a][b][c][d][e][f]join=inputs=6:channel_layout=5.1" \
+    -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000))_51noise.flac"
 done
 ls -la "$D"
 adb install -r -g "$APK" || exit 1
@@ -31,7 +36,8 @@ adb shell mkdir -p /sdcard/Music
 # name:decoder (0 FFmpeg first, 1 Android's first)
 # name:decoder[:heavy] (decoder 0 FFmpeg first, 1 Android's first; heavy = large room, loudness, vinyl with wow)
 for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wav:1 t.m4a:1 t51.flac:1 t_wv.mka:1 \
-            t96.flac:0 t192.flac:0 t96_51.flac:0 t192_51.flac:0 t192.flac:1 t96_51.flac:0:heavy t192_51.flac:0:heavy; do
+            t96.flac:0 t192.flac:0 t96_51.flac:0 t192_51.flac:0 t192.flac:1 t96_51noise.flac:0 t192_51noise.flac:0 \
+            t96_51.flac:0:heavy t192_51.flac:0:heavy t44_heavy.flac:0:heavy; do
   f=${spec%%:*}; rest=${spec#*:}; dec=${rest%%:*}; heavy=false; [ "${rest#*:}" = heavy ] && heavy=true
   dir=/sdcard/Music
   adb push "$D/$f" $dir/$f >/dev/null
@@ -53,6 +59,7 @@ for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wa
     echo "  ok    $f ($(echo "$last" | sed -n 's/.*diag: \([A-Za-z]*\) decoder.*/\1/p')): playing, ${played} s played, $(echo "$last" | sed -n 's/.*\(in [^;]*\).*/\1/p'), ${under} underruns, decode thread ${cpu:-?} CPU, $(echo "$last" | sed -n 's/.*output playing, \([0-9]*\) Hz.*/\1/p') Hz"
   else
     echo "  FAIL  $f: ${last:-no diagnostics in the log}"
+    adb logcat -d | grep -E "AndroidRuntime|F DEBUG|F libc|ISO226Player" | grep -vE "diag:" | tail -25
     fails=$((fails + 1))
   fi
 done

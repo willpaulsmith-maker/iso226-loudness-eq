@@ -131,13 +131,13 @@ final class PlayerEngine {
             // the chosen decoder first; if it can't play the file (before anything is heard), the other one
             boolean ff = ffmpegFirst && FFDecoder.available;
             try {
-                if (ff) runFfmpeg(t); else runAndroid(t);
+                if (ff) runFfmpeg(t); else runAndroid(t, false);
             } catch (Interrupted e) {
                 throw e;
             } catch (Throwable e) {
                 Log.w(TAG, (ff ? "FFmpeg" : "Android's decoder") + ": " + e);
                 if (framesIn > 0 || stop || (!ff && !FFDecoder.available)) throw e;
-                if (ff) runAndroid(t); else runFfmpeg(t);
+                if (ff) runAndroid(t, true); else runFfmpeg(t);
             }
         } catch (Interrupted ignored) {
         } catch (Throwable e) {
@@ -153,7 +153,8 @@ final class PlayerEngine {
     }
 
     /** Android's decoders. Throws if it can't play the file (before anything is heard, FFmpeg then tries). */
-    private void runAndroid(Track t) throws Exception {
+    /** lastResort: FFmpeg has had its go, so play above 96 kHz too (processed at the file's own rate). */
+    private void runAndroid(Track t, boolean lastResort) throws Exception {
         MediaExtractor ex = new MediaExtractor();
         MediaCodec codec = null;
         try {
@@ -166,7 +167,8 @@ final class PlayerEngine {
                 if (m != null && m.startsWith("audio/")) { ti = i; in = f; break; }
             }
             if (ti < 0) throw new IllegalStateException("no audio Android can read in this file");
-            if (in.containsKey(MediaFormat.KEY_SAMPLE_RATE) && in.getInteger(MediaFormat.KEY_SAMPLE_RATE) > 96000 && FFDecoder.available)
+            if (!lastResort && in.containsKey(MediaFormat.KEY_SAMPLE_RATE) && in.getInteger(MediaFormat.KEY_SAMPLE_RATE) > 96000
+                    && FFDecoder.available)
                 throw new IllegalStateException("above 96 kHz: FFmpeg plays it, resampled to 96 / 88.2 kHz");
             ex.selectTrack(ti);
             if (in.containsKey(MediaFormat.KEY_DURATION)) durationUs = in.getLong(MediaFormat.KEY_DURATION);
@@ -284,6 +286,9 @@ final class PlayerEngine {
                     if (n < 0) throw new IllegalStateException("FFmpeg decoding error " + n);
                     if (n == 0) {
                         if (seekToUs >= 0) continue;
+                        // opened, but no audio came out at all: let Android's decoder try (FFmpeg's FLAC reader can't
+                        // find the frames of some extreme files, such as 24-bit 192 kHz 5.1 noise)
+                        if (framesIn == 0 && baseUs == 0) throw new IllegalStateException("FFmpeg found no audio in this file");
                         playOut();
                         return;
                     }
