@@ -1,4 +1,4 @@
-# Headphone Virtualiser for Android — user manual (version 1.1)
+# Headphone Virtualiser for Android — user manual (version 1.2)
 
 Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
 plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
@@ -42,7 +42,9 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   - **Virtual speakers in a room**: two speakers 30 degrees either side of you. Each ear hears both, with the
     delay and the shading of the head (a spherical-head model), so the sound sits in front of you rather than
     inside your head.
-  - **Room size**: **Small** (a study, short decay), **Medium** (a living room, about half a second) or
+  - **Room model** (1.2): **Modelled** (the head model, reflections and reverb below) or **Measured (BRIR)** (a
+    real room's measured responses, see below).
+  - **Room size** (modelled): **Small** (a study, short decay), **Medium** (a living room, about half a second) or
     **Large** (a hall, about a second), with the walls' reflections worked out from the room's shape.
   - **Room level**: how much of the room you hear; 0 keeps just the speakers (a natural crossfeed).
   - A voice in the middle comes out with the same tone as before (the app evens out the head and room colour
@@ -55,6 +57,20 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   passes 5.1 on to the capture, and whether an app sends 5.1 at all while headphones are connected (many mix down
   to stereo themselves), depends on the phone and the app. With virtualisation off, surround is mixed down to
   stereo the standard way.
+- **Measured room (BRIR)** (1.2): each speaker is convolved with what a real room and a real head did to the sound
+  of a loudspeaker at each ear (a binaural room impulse response): the direct sound with the ears' own cues, every
+  reflection and the whole reverb.
+  - **The built-in set** is a living room with seven speakers (front pair, centre, sides and backs; about 170 ms of
+    reverb), recorded with in-ear microphones, made from the demo recordings that come with Impulcifer (MIT
+    licence, Jaakko Pasanen).
+  - **Load a BRIR file…** takes your own WAV (16/24/32-bit or float, any sample rate): 14 channels (HeSuVi's
+    layout, as Impulcifer's `hesuvi.wav`), 16 (Impulcifer's `hrir.wav`) or 4 (a stereo pair: FL-left, FL-right,
+    FR-left, FR-right). **Use the built-in set** goes back. A measurement of your own ears is the most convincing.
+  - Each channel goes to the set's nearest speaker; a set without a centre gets a phantom centre from the front
+    pair; the LFE goes to both ears.
+  - **Equalise to flat** (on by default) evens out the set's tone so a centred voice sounds neutral. Turn it off for
+    your own Impulcifer measurement if it already includes headphone compensation. The level is matched either way.
+  - **Room level** scales everything after the first 2.5 ms (the direct sound). It adds about 21 ms of delay.
 - **Bass**: a 100 Hz shelf from −12 to +12 dB.
 - **Loudness (ISO 226)**: as in the ISO 226 Loudness app. **Follow the phone's volume buttons** (set the level
   your headphones play at full volume) or a **fixed level**; reference level, strength, max boost / cut,

@@ -21,9 +21,10 @@ About tab has an Open the user manual button.
 ## Headphone Virtualiser (Android)
 **[bin/HeadphoneVirtualiser-Android.apk](bin/HeadphoneVirtualiser-Android.apk)** (Android 10+, no root; one-time adb
 step), built from `headphones/`; **[manual](docs/Headphone_Virtualiser_Manual.md)**. Headphones sound like two speakers in a
-small, medium or large room, for any app that allows capture, with a bass control and the loudness and Vinyl feel
-features. The engine is C (`headphones/app/src/main/cpp`: `hp_virt.c` plus Surround Bridge's `pc_loudness.c` unchanged),
-tested by `headphones/tests/engine_tests.py` on every build.
+small, medium or large room, or in a measured room (full BRIR convolution: a built-in set, or your own HeSuVi / Impulcifer
+WAV), for any app that allows capture, with a bass control and the loudness and Vinyl feel features. The engine is C
+(`headphones/app/src/main/cpp`: `hp_virt.c`, `hp_brir.c` plus Surround Bridge's `pc_loudness.c` unchanged), tested by
+`headphones/tests/engine_tests.py` and `brir_tests.py` on every build.
 
 
 ## ISO 226 Player (Android)

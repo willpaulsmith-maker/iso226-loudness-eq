@@ -47,7 +47,23 @@ public class VirtService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private float volDb = 0;
     private SharedPreferences prefs;
-    private final SharedPreferences.OnSharedPreferenceChangeListener prefsChanged = (s, k) -> push();
+    private final SharedPreferences.OnSharedPreferenceChangeListener prefsChanged = (s, k) -> {
+        if (Prefs.BRIR_URI.equals(k)) new Thread(this::loadBrir, "hpv-brir").start();
+        push();
+    };
+    private final Object engineLock = new Object();   // the engine isn't freed while a BRIR set goes in
+
+    /** The BRIR set the settings choose (built in, or the user's file) into the engine. Not on the audio thread. */
+    private void loadBrir() {
+        Brir.Data d = Brir.current(this);
+        if (d == null) return;
+        synchronized (engineLock) {
+            if (engine == 0) return;
+            long t0 = System.nanoTime();
+            String err = Native.setBrir(engine, d.pcm, d.ch, d.rate);
+            Log.i(TAG, "brir: " + (err == null ? d.describe() : err) + String.format(java.util.Locale.UK, " (%.0f ms)", (System.nanoTime() - t0) / 1e6));
+        }
+    }
     private AudioManager.AudioPlaybackCallback playbackCallback;
 
     private final Runnable tick = new Runnable() {
@@ -128,6 +144,7 @@ public class VirtService extends Service {
         final int fs = rate;
         engine = Native.create(fs);
         volDb = Prefs.volumeDb(this);
+        loadBrir();   // before the settings, so a measured room starts with its set (a built-in load takes ~50 ms)
         push();
         stop = false;
         worker = new Thread(() -> run(fs), "hpv-audio");
@@ -262,7 +279,7 @@ public class VirtService extends Service {
         }
         if (sessions != null) sessions.releaseAll();   // the apps play normally again
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(prefsChanged);
-        if (engine != 0) { Native.free(engine); engine = 0; }
+        synchronized (engineLock) { if (engine != 0) { Native.free(engine); engine = 0; } }
         if (projection != null) { projection.stop(); projection = null; }
         running = false;
         if (!status.startsWith("Stopped") && !status.startsWith("Couldn't")) status = "Off";

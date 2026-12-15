@@ -33,7 +33,7 @@ import java.util.function.IntFunction;
 
 /** The settings screen. Settings are saved at once; the service picks them up by itself. */
 public class MainActivity extends Activity {
-    private static final int REQ_CAPTURE = 7, REQ_PERMS = 8;
+    private static final int REQ_CAPTURE = 7, REQ_PERMS = 8, REQ_BRIR = 9;
     static final String MANUAL_URL =
         "https://github.com/willpaulsmith-maker/iso226-loudness-eq/blob/android/docs/Headphone_Virtualiser_Manual.md";
 
@@ -45,7 +45,8 @@ public class MainActivity extends Activity {
     private long startingUntil = 0;   // the switch stays on while the service starts
     private TextView status, setupText, followInfo;
     private Button grantRecord;
-    private View setupGroup, followGroup, fixedGroup, vinylGroup, loudGroup, virtGroup;
+    private View setupGroup, followGroup, fixedGroup, vinylGroup, loudGroup, virtGroup, sizeGroup, brirGroup;
+    private TextView brirInfo;
     private GraphView graph;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -148,14 +149,47 @@ public class MainActivity extends Activity {
         heading(col, "Headphone virtualisation");
         Switch virt = addSwitch(col, "Virtual speakers in a room", Prefs.VIRT, true);
         LinearLayout vg = group(col);
+        TextView ml = new TextView(this);
+        ml.setText("Room model");
+        ml.setPadding(0, (int) (6 * dp), 0, 0);
+        vg.addView(ml);
+        radio(vg, Prefs.MODEL, 0, "Modelled: a head model, early reflections and reverb, in a room of the size you choose",
+                "Measured: full binaural room impulse responses (BRIR), convolved");
+        LinearLayout sz = group(vg);
         TextView rl = new TextView(this);
         rl.setText("Room size");
         rl.setPadding(0, (int) (6 * dp), 0, 0);
-        vg.addView(rl);
-        radio(vg, Prefs.ROOM, 1, "Small (a study)", "Medium (a living room)", "Large (a hall)");
+        sz.addView(rl);
+        radio(sz, Prefs.ROOM, 1, "Small (a study)", "Medium (a living room)", "Large (a hall)");
+        sizeGroup = sz;
+        LinearLayout bg = group(vg);
+        brirInfo = new TextView(this);
+        brirInfo.setPadding(0, (int) (6 * dp), 0, 0);
+        bg.addView(brirInfo);
+        LinearLayout row = new LinearLayout(this);
+        Button load = new Button(this), builtIn = new Button(this);
+        load.setText("Load a BRIR file…");
+        builtIn.setText("Use the built-in set");
+        row.addView(load);
+        row.addView(builtIn);
+        bg.addView(row);
+        load.setOnClickListener(x -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try { startActivityForResult(pick, REQ_BRIR); } catch (RuntimeException e) { Toast.makeText(this, "No file picker", Toast.LENGTH_LONG).show(); }
+        });
+        builtIn.setOnClickListener(x -> { prefs.edit().putString(Prefs.BRIR_URI, "").putString(Prefs.BRIR_NAME, "").apply(); showBrir(); });
+        addSwitch(bg, "Equalise to flat (so a centred voice sounds neutral)", Prefs.BRIR_EQ, true);
+        note(bg, "Every speaker is convolved with what a real room did to it at each ear: the full reflections and reverb, "
+                + "the ears' cues included. The built-in set is a living room measured with in-ear microphones (from "
+                + "Impulcifer's demo). Your own: a WAV of 14 channels (HeSuVi, or Impulcifer's hesuvi.wav), 16 (Impulcifer's "
+                + "hrir.wav) or 4 (a stereo pair: FL-L, FL-R, FR-L, FR-R). Turn \"Equalise to flat\" off for your own Impulcifer "
+                + "measurement if it already includes headphone compensation. Room level scales everything after the first "
+                + "2.5 ms (the direct sound). Adds about 21 ms of delay.");
+        brirGroup = bg;
+        showBrir();
         addSlider(vg, "Room level", Prefs.ROOM_PCT, 70, 0, 100, v -> v == 0 ? "none (speakers only)" : v + " %");
-        note(vg, "Two speakers 30 degrees either side of you, with the room's reflections and reverb. Room level 0 keeps "
-                + "just the speakers (a natural crossfeed).");
+        note(vg, "Two speakers 30 degrees either side of you (5.1 and 7.1: each channel its own speaker), with the room's "
+                + "reflections and reverb. Room level 0 keeps just the speakers (a natural crossfeed).");
         virtGroup = vg;
         virt.setOnCheckedChangeListener((v, c) -> { prefs.edit().putBoolean(Prefs.VIRT, c).apply(); show(); });
 
@@ -245,7 +279,8 @@ public class MainActivity extends Activity {
         TextView cr = new TextView(this);
         cr.setText("Head model: C. P. Brown and R. O. Duda, \"A structural model for binaural sound synthesis\" (1998). "
                 + "Loudness: ISO 226:2003 equal-loudness contours, the same filter as Surround Bridge and the ISO 226 "
-                + "Loudness program. Capturing other apps without root works the way RootlessJamesDSP showed it can.");
+                + "Loudness program. Capturing other apps without root works the way RootlessJamesDSP showed it can. The built-in measured room "
+                + "(BRIR) comes from the demo recordings of Impulcifer by Jaakko Pasanen (MIT licence).");
         cr.setTextSize(12);
         cr.setAlpha(0.75f);
         cr.setPadding(0, pad * 2, 0, 0);
@@ -295,6 +330,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
+        if (req == REQ_BRIR) {
+            if (result == RESULT_OK && data != null && data.getData() != null) pickedBrir(data.getData());
+            return;
+        }
         if (req != REQ_CAPTURE) return;
         if (result != RESULT_OK || data == null) {
             startingUntil = 0;
@@ -310,6 +349,39 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
         refresh();
+    }
+
+    /** A BRIR file the user picked: check it, then use it. */
+    private void pickedBrir(android.net.Uri u) {
+        String name = u.getLastPathSegment() == null ? "your file" : u.getLastPathSegment();
+        try (android.database.Cursor c = getContentResolver().query(u, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+        } catch (RuntimeException ignored) { }
+        final String nm = name;
+        new Thread(() -> {
+            String err = null;
+            try { Brir.load(this, u, nm); } catch (java.io.IOException | RuntimeException e) { err = e.getMessage(); }
+            String e2 = err;
+            handler.post(() -> {
+                if (e2 != null) { Toast.makeText(this, "Can't use it: " + e2, Toast.LENGTH_LONG).show(); return; }
+                try { getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (RuntimeException ignored) { }
+                prefs.edit().putString(Prefs.BRIR_NAME, nm).putString(Prefs.BRIR_URI, u.toString()).apply();
+                Toast.makeText(this, "Using " + nm, Toast.LENGTH_SHORT).show();
+                showBrir();
+            });
+        }).start();
+    }
+
+    /** What the BRIR set is (read away from the main thread: a file can take a moment). */
+    private void showBrir() {
+        brirInfo.setText("Set: …");
+        new Thread(() -> {
+            Brir.Data d = Brir.current(this);
+            String uri = prefs.getString(Prefs.BRIR_URI, "");
+            String t = d == null ? "Set: none (couldn't read one)"
+                    : "Set: " + d.describe() + (!uri.isEmpty() && d.builtIn ? " (your file couldn't be read)" : "");
+            handler.post(() -> brirInfo.setText(t));
+        }).start();
     }
 
     private void setSwitch(boolean on) {
@@ -347,6 +419,9 @@ public class MainActivity extends Activity {
         followGroup.setVisibility(follow ? View.VISIBLE : View.GONE);
         fixedGroup.setVisibility(follow ? View.GONE : View.VISIBLE);
         virtGroup.setVisibility(prefs.getBoolean(Prefs.VIRT, true) ? View.VISIBLE : View.GONE);
+        boolean measured = prefs.getInt(Prefs.MODEL, 0) == 1;
+        sizeGroup.setVisibility(measured ? View.GONE : View.VISIBLE);
+        brirGroup.setVisibility(measured ? View.VISIBLE : View.GONE);
         loudGroup.setVisibility(prefs.getBoolean(Prefs.LOUD, false) ? View.VISIBLE : View.GONE);
         vinylGroup.setVisibility(prefs.getBoolean(Prefs.VINYL, false) ? View.VISIBLE : View.GONE);
         refresh();
@@ -401,7 +476,7 @@ public class MainActivity extends Activity {
         g.check(ids[Math.max(0, Math.min(names.length - 1, prefs.getInt(key, def)))]);
         g.setOnCheckedChangeListener((gr, id) -> {
             for (int i = 0; i < ids.length; ++i) if (ids[i] == id) prefs.edit().putInt(key, i).apply();
-            refresh();
+            if (Prefs.MODEL.equals(key)) show(); else refresh();
         });
         parent.addView(g);
     }
