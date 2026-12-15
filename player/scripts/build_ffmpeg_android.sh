@@ -3,6 +3,7 @@
 #   build_ffmpeg_android.sh <ndk dir> [abi ...]   -> player/ffmpeg/<abi>/{include,lib}
 # The same FFmpeg release as Surround Player and Surround Bridge.
 set -euo pipefail
+trap 'echo "build_ffmpeg_android.sh failed at line $LINENO"' ERR
 VERSION=9.0.2
 NDK=$1; shift
 ABIS=("$@"); [ ${#ABIS[@]} -eq 0 ] && ABIS=(arm64-v8a armeabi-v7a x86_64)
@@ -39,7 +40,12 @@ for ABI in "${ABIS[@]}"; do
   rm -rf "$B"; mkdir -p "$B"
   tar -xf "$TAR" -C "$B" --strip-components 1
   cd "$B"
-  pick() { local have; have=$(./configure "--list-$1" | tr -s ' \t' '\n'); for n in $2; do echo "$have" | grep -qx "$n" && echo "--enable-$3=$n"; done; }
+  pick() {   # the wanted names this FFmpeg has
+    local have n
+    have=" $(./configure "--list-$1" | tr -s ' \t\n' '   ') "
+    for n in $2; do case "$have" in *" $n "*) echo "--enable-$3=$n" ;; esac; done
+    return 0
+  }
   ENABLE=($(pick decoders "$DEC" decoder) $(pick demuxers "$DMX" demuxer) $(pick parsers "$PAR" parser))
   ./configure --prefix="$OUT" --target-os=android --arch=$ARCH --cpu=$CPU --enable-cross-compile \
     --cc="$TC/bin/${TRIPLE}${API}-clang" --cxx="$TC/bin/${TRIPLE}${API}-clang++" \
