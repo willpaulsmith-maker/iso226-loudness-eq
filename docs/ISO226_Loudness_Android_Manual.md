@@ -1,4 +1,4 @@
-# ISO 226 Loudness for Android — user manual (version 1.2; Car edition 1.0)
+# ISO 226 Loudness for Android — user manual (version 1.3; Car edition 1.1)
 
 System-wide loudness compensation for Android 10 and later: at low volume the ear loses bass first, and
 treble to a lesser extent (the ISO 226 equal-loudness curves, the modern Fletcher-Munson curves). The app
@@ -28,6 +28,9 @@ your browser or file manager when Android asks.
   - **Strength** scales the whole correction; **Max boost / cut** limits it at any frequency.
   - **Extrapolate** goes beyond the standard's 20–90 phon range.
   - **Keep overall level**: no volume cut; peaks the boost pushes past full scale are turned down by a limiter.
+  - **Pre-gain (headroom)** (1.3): turns the sound down by up to 12 dB before the filter, so its boosts have room
+    and the limiter rarely has to squeeze loud passages. Make up the level with the volume. With Keep overall level
+    off, the automatic cut by the largest boost comes on top of this.
   - **Treble above 12.5 kHz** (1.2): ISO 226 has no data there, so choose what the treble boost does:
     **Fade the boost to flat** (as before), **Hold the 12.5 kHz boost** up to 20 kHz, or **Continue the
     slope** at the same dB per octave, never past the bass boost or Max boost / cut.

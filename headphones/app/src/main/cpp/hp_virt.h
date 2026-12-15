@@ -38,6 +38,8 @@ typedef struct {
     int model;           // room model: 0 modelled (head model + reflections + reverb), 1 BRIR (hp_set_brir's set)
     int brir_eq;         // BRIR: equalise so a centred mono signal comes out flat (off for sets already made
                          // for your own headphones, e.g. Impulcifer's with headphone compensation)
+    float pre_db;        // pre-gain, -12..0 dB: the input turned down before everything else (headroom for the
+                         // boosts that follow, so the final limiter rarely has to act)
 } HPSettings;
 
 typedef struct HPChain HPChain;

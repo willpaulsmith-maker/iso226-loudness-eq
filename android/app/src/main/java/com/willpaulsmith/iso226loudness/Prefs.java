@@ -18,6 +18,7 @@ final class Prefs {
     static final String LIMIT = "limit";
     static final String EXTRAP = "extrapolate";
     static final String KEEP = "keep_level";
+    static final String PRE = "pre_gain";            // dB, -12..0: the input turned down before the filter
     static final String HOLD = "hold_treble";         // 1.1: on/off (read only to carry it over)
     static final String TREBLE = "treble_mode";       // 0 fade, 1 hold, 2 continue the slope
     static final String VINYL = "vinyl";

@@ -1,4 +1,4 @@
-# Headphone Virtualiser for Android — user manual (version 1.2.2)
+# Headphone Virtualiser for Android — user manual (version 1.2.3)
 
 Makes headphones sound like a pair of loudspeakers in a room, the way Dolby Headphone does, for what any app
 plays: music apps, YouTube, games. It also has a bass control and the loudness features of the ISO 226 Loudness
@@ -79,6 +79,9 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   - **Equalise to flat** (on by default) evens out the set's tone so a centred voice sounds neutral. Turn it off for
     your own Impulcifer measurement if it already includes headphone compensation. The level is matched either way.
   - **Room level** scales everything after the first 2.5 ms (the direct sound). It adds about 21 ms of delay.
+- **Pre-gain (headroom)** (1.2.3): turns the sound down by up to 12 dB before anything else (vinyl, bass, the room,
+  loudness), so their boosts have room and the final −1 dBFS limiter rarely has to squeeze loud passages. Make up the
+  level with the volume. 0 dB is off.
 - **Bass**: a 100 Hz shelf from −12 to +12 dB.
 - **Loudness (ISO 226)**: as in the ISO 226 Loudness app. **Follow the phone's volume buttons** (set the level
   your headphones play at full volume) or a **fixed level**; reference level, strength, max boost / cut,

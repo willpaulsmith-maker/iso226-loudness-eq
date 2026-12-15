@@ -168,6 +168,10 @@ public class MainActivity extends Activity {
         addSlider(col, "Max boost / cut", "%d dB", Prefs.LIMIT, 15, 3, 30);
         addSwitch("Extrapolate beyond ISO 226 range (20-90 phon)", Prefs.EXTRAP, true);
         addSwitch("Keep overall level (no headroom cut; peaks are limited)", Prefs.KEEP, true);
+        addSlider(col, "Pre-gain (headroom)", "%d dB", Prefs.PRE, 0, -12, 0);
+        note(col, "Turns the sound down before the filter, so its boosts have room and the limiter rarely has to squeeze "
+                + "loud passages. Make up the level with the volume. (Keep overall level off cuts by the largest boost on "
+                + "top of this.)");
         // above 12.5 kHz, where ISO 226 has no data
         TextView tl = new TextView(this);
         tl.setText("Treble above 12.5 kHz (ISO 226 has no data there)");

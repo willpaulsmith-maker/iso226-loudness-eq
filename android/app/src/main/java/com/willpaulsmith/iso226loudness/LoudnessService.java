@@ -272,9 +272,10 @@ public class LoudnessService extends Service implements SharedPreferences.OnShar
             d.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, Dsp.CUTOFF[i], g[i]));
             peak = Math.max(peak, g[i]);
         }
-        // Keep overall level off: turn everything down by the biggest boost, so nothing needs limiting
+        // the pre-gain, and with Keep overall level off everything down by the biggest boost too, so nothing needs limiting
         boolean keep = Prefs.get(this).getBoolean(Prefs.KEEP, true);
-        d.setInputGainAllChannelsTo(keep ? 0f : -peak);
+        float pre = Math.max(-12, Math.min(0, Prefs.get(this).getInt(Prefs.PRE, 0)));
+        d.setInputGainAllChannelsTo(pre + (keep ? 0f : -peak));
     }
 
     private void applyPerApp(Dsp.Params p) {

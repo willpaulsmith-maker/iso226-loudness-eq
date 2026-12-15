@@ -432,6 +432,11 @@ public class MainActivity extends Activity {
         graph = new GraphView(this, 0xff888888);
         col.addView(graph);
 
+        heading(col, "Pre-gain");
+        addSlider(col, "Pre-gain (headroom)", Prefs.PRE, 0, -12, 0, v -> v == 0 ? "0 dB (off)" : v + " dB");
+        note(col, "Turns the sound down before everything else, so the boosts that follow (bass, the room, loudness, vinyl warmth) "
+                + "have room to work and the final limiter rarely has to squeeze loud passages. Make up the level with the volume.");
+
         heading(col, "Headphone virtualiser");
         Switch virt = addSwitch(col, "Virtual speakers in a room (stereo, 5.1 and 7.1)", Prefs.VIRT, true);
         LinearLayout vg = group(col);

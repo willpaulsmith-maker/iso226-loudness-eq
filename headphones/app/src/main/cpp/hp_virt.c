@@ -719,6 +719,7 @@ struct HPChain {
     Virt *v, *vnext;
     int fade;
     float bass_now, bass_want;
+    float pre_now, pre_want;   // pre-gain (linear), ramped over each sub-block
     BQ bass;
     double bz[MAXSPK + 1][2];
     float scratch[SUB * 16];
@@ -749,6 +750,7 @@ HPChain *hp_create(int rate) {
     c->v = virt_design(c->fs, &off, c->mask, c->nch, NULL);
     c->cur = off;
     c->lim_g = 1.0f;
+    c->pre_now = c->pre_want = 1.0f;
     c->lim_rel = (float)exp(-1.0 / (0.25 * c->fs));
     c->bass = shelf(0, 100.0, c->fs, 0.0);
     return c;
@@ -813,6 +815,8 @@ static void apply_pending(HPChain *c) {
         pc_loud_set(c->vinyl, &a);
         pc_loud_set(c->loud, &b);
         c->bass_want = c->pend.bass_db;
+        float pd = c->pend.pre_db < -12 ? -12 : c->pend.pre_db > 0 ? 0 : c->pend.pre_db;
+        c->pre_want = pd == pd ? powf(10.0f, pd / 20.0f) : 1.0f;
     }
     if (c->pend_virt && !c->vnext) {   // start a crossfade to the new design
         c->vnext = c->pend_virt;
@@ -853,6 +857,15 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
         int n = frames - off < SUB ? frames - off : SUB;
         float *p = c->scratch;
         memcpy(p, in + (size_t)nch * off, sizeof(float) * nch * n);
+        // 0. pre-gain, a linear ramp across the sub-block when it changes
+        if (c->pre_now != c->pre_want || c->pre_now != 1.0f) {
+            float g0 = c->pre_now, dg = (c->pre_want - g0) / n;
+            for (int i = 0; i < n; i++) {
+                float g = g0 + dg * (i + 1);
+                for (int k = 0; k < nch; k++) p[nch * i + k] *= g;
+            }
+            c->pre_now = c->pre_want;
+        }
         float *o = out + 2 * off;
         // surround content? (anything outside front left / right)
         if (!c->surround_seen && nch > 2)

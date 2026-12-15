@@ -1,4 +1,4 @@
-# ISO 226 Player for Android — user manual (version 1.5)
+# ISO 226 Player for Android — user manual (version 1.5.1)
 
 A music player with the Headphone Virtualiser's sound built in: your files, in stereo or 5.1/7.1, through virtual
 speakers in a small, medium or large room, or in a real measured room (full BRIR convolution), or not at all, with a bass control, ISO 226 loudness compensation that can
@@ -45,6 +45,9 @@ diagnostics (decoded and played time, input and output level) to help if somethi
     It's for headphones, not speakers. Two **room models** (see below):
     - **Modelled**: a head model, early reflections and a reverb, in a **small / medium / large** room.
     - **Measured (BRIR)**: full binaural room impulse responses, convolved.
+  - **Pre-gain (headroom)** (1.5.1): turns the sound down by up to 12 dB before anything else (vinyl, bass, the room,
+    loudness), so their boosts have room and the final −1 dBFS limiter rarely has to squeeze loud passages. Make up the
+    level with the volume. 0 dB is off.
   - **Bass**: −12 to +12 dB at 100 Hz.
   - **Loudness (ISO 226)**: on or off, and **Adapt to the volume**: on, the listening level follows the volume buttons
     (set the level your headphones play at full volume); off, a fixed listening level. Reference level, strength, max
