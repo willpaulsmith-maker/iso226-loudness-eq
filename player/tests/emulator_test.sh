@@ -44,6 +44,29 @@ for spec in t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t_wv.mka:0 t.flac:1 t.wa
     fails=$((fails + 1))
   fi
 done
+# ---- the screen while playing: taps must be answered, nothing may stall the main thread
+echo "---- screen responsiveness while playing"
+adb shell am force-stop $PKG
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -t audio/flac -d file:///sdcard/Music/t.flac --ei decoder 0 -n $PKG/.MainActivity >/dev/null
+sleep 4
+W=$(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p'); set -- $W; SW=${1:-1080}; SH=${2:-2400}
+for k in 1 2 3 4 5 6; do adb shell input tap $((SW / 8 * (k % 4 * 2 + 1))) $((SH / 40 * 3)); sleep 0.7; done   # the tabs
+adb shell input tap $((SW / 2)) $((SH / 2)); sleep 3
+PID=$(adb shell pidof $PKG | tr -d '\r')
+LOG=$(adb logcat -d)
+skipped=$(echo "$LOG" | grep -c "Skipped [0-9]* frames")
+anr=$(echo "$LOG" | grep -E "ANR in $PKG|Input dispatching timed out" | head -3)
+echo "$LOG" | grep -E "Skipped [0-9]* frames|ANR in|Input dispatching timed out|Davey" | head -10
+# the main thread's stack (the emulator image allows root)
+adb root >/dev/null 2>&1; sleep 2
+PID=$(adb shell pidof $PKG | tr -d '\r')
+if [ -n "$PID" ]; then
+  adb shell kill -3 $PID; sleep 3
+  T=$(adb shell 'ls -t /data/anr/ 2>/dev/null | head -1' | tr -d '\r')
+  [ -n "$T" ] && adb shell cat /data/anr/$T | awk '/^"main"/,/^$/' | head -40
+fi
+if [ -n "$anr" ] || [ "$skipped" -gt 5 ]; then echo "  FAIL  screen: ${anr:-$skipped stalls of the screen}"; fails=$((fails + 1)); else echo "  ok    screen: answered every tap ($skipped stalls)"; fi
 adb shell am force-stop $PKG
 if [ $fails -eq 0 ]; then echo "ALL PASSED"; else echo "$fails FAILED"; adb logcat -d | grep -iE "ISO226|AndroidRuntime|AudioTrack|MediaCodec" | tail -60; fi
 exit $fails
