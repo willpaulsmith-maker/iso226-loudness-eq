@@ -68,5 +68,49 @@ if [ -n "$PID" ]; then
 fi
 if [ -n "$anr" ] || [ "$skipped" -gt 5 ]; then echo "  FAIL  screen: ${anr:-$skipped stalls of the screen}"; fails=$((fails + 1)); else echo "  ok    screen: answered every tap ($skipped stalls)"; fi
 adb shell am force-stop $PKG
+
+# ---- like a phone: a library of 200 FLAC tracks with large embedded covers, played from the Library tab
+echo "---- library of 200 tracks with covers, played from the Library tab"
+ffmpeg -nostdin -loglevel error -f lavfi -i "mandelbrot=s=3000x3000" -frames:v 1 -q:v 3 "$D/cover.jpg"
+ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=440:d=30,volume=0.25" -ac 2 -c:a flac "$D/base.flac"
+mkdir -p "$D/lib"
+for n in $(seq 1 200); do
+  ffmpeg -nostdin -loglevel error -i "$D/base.flac" -i "$D/cover.jpg" -map 0 -map 1 -c copy -disposition:v attached_pic \
+    -metadata title="Song $n" -metadata artist="Artist $((n % 7))" -metadata album="Album $((n / 12))" -metadata track=$((n % 12 + 1)) \
+    "$D/lib/song$n.flac"
+done
+adb shell mkdir -p /sdcard/Music/lib
+adb push "$D/lib/." /sdcard/Music/lib/ >/dev/null
+adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null 2>&1 || \
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/lib >/dev/null
+sleep 5
+echo "  media library: $(adb shell content query --uri content://media/external/audio/media --projection _id | grep -c Row) tracks"
+adb shell am force-stop $PKG
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity >/dev/null
+sleep 5
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+UI=$(adb shell cat /sdcard/ui.xml)
+# the Library tab, then the first song
+tap_text() { local b; b=$(echo "$UI" | tr '>' '\n' | grep -m1 "text=\"$1" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p'); set -- $b; [ -n "${1:-}" ] && adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); }
+tap_text "Library"; sleep 3
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; UI=$(adb shell cat /sdcard/ui.xml)
+tap_text "Song "; sleep 6
+for k in 1 2 3 4 5 6 7 8; do adb shell input tap $((SW / 8 * (k % 4 * 2 + 1))) $((SH / 40 * 3)); sleep 0.8; done
+adb shell input swipe $((SW / 2)) $((SH / 2)) $((SW / 2)) $((SH / 4)) 300; sleep 2
+LOG=$(adb logcat -d)
+echo "$LOG" | grep -E "ISO226Player: (format|diag)" | tail -3
+echo "$LOG" | grep -E "Skipped [0-9]* frames|ANR in|Input dispatching timed out|Davey|TransactionTooLarge|OutOfMemory|FATAL" | head -12
+PID=$(adb shell pidof $PKG | tr -d '\r')
+echo "  threads by CPU:"; adb shell top -b -n 1 -H -p $PID 2>/dev/null | head -14 | tail -8
+skipped=$(echo "$LOG" | grep -c "Skipped [0-9]* frames")
+anr=$(echo "$LOG" | grep -E "ANR in $PKG|Input dispatching timed out" | head -3)
+if [ -n "$PID" ]; then
+  adb shell kill -3 $PID; sleep 3
+  T=$(adb shell 'ls -t /data/anr/ 2>/dev/null | head -1' | tr -d '\r')
+  [ -n "$T" ] && adb shell cat /data/anr/$T | awk '/^"main"/,/^$/' | grep -E "^  at |^\"main" | head -25
+fi
+if [ -n "$anr" ] || [ "$skipped" -gt 5 ]; then echo "  FAIL  library screen: ${anr:-$skipped stalls of the screen}"; fails=$((fails + 1)); else echo "  ok    library screen: answered every tap ($skipped stalls)"; fi
+adb shell am force-stop $PKG
 if [ $fails -eq 0 ]; then echo "ALL PASSED"; else echo "$fails FAILED"; adb logcat -d | grep -iE "ISO226|AndroidRuntime|AudioTrack|MediaCodec" | tail -60; fi
 exit $fails
