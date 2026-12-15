@@ -14,20 +14,21 @@ ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a flac "$D/t.flac"
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a libmp3lame -b:a 192k "$D/t.mp3" || ffmpeg -nostdin -loglevel error -i "$D/t.wav" "$D/t.mp3"
 ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a aac -b:a 192k "$D/t.m4a"
 ffmpeg -nostdin -loglevel error -f lavfi -i "sine=f=300:d=10,volume=0.25" -ac 6 -c:a flac "$D/t51.flac"
+ffmpeg -nostdin -loglevel error -i "$D/t.wav" -c:a wavpack "$D/t.wv"   # Android can't: FFmpeg plays it
 ls -la "$D"
 adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
-for f in t.flac t.mp3 t.m4a t.wav t51.flac; do
+for f in t.flac t.mp3 t.m4a t.wav t51.flac t.wv; do
   adb push "$D/$f" /sdcard/Music/$f >/dev/null
-  case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; esac
+  case $f in *.flac) mt=audio/flac;; *.mp3) mt=audio/mpeg;; *.m4a) mt=audio/mp4;; *.wav) mt=audio/wav;; *.wv) mt=audio/x-wavpack;; esac
   adb shell am force-stop $PKG
   adb logcat -c
   adb shell am start -a android.intent.action.VIEW -t $mt -d file:///sdcard/Music/$f -n $PKG/.MainActivity >/dev/null
   sleep 9
   LOG=$(adb logcat -d -s ISO226Player:V)
   echo "---- $f"
-  echo "$LOG" | grep -E "format:|diag:|playback|Exception" | tail -6
+  echo "$LOG" | grep -E "format|diag:|playback|Exception|decoder|output:" | tail -8
   last=$(echo "$LOG" | grep "diag:" | tail -1)
   played=$(echo "$last" | sed -n 's/.*played \([0-9.]*\) s.*/\1/p')
   if echo "$last" | grep -q "output playing" && echo "$last" | grep -q "out -" && \

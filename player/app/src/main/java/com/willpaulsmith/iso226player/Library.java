@@ -22,7 +22,10 @@ final class Library {
     private Library() {}
 
     static final String[] AUDIO_EXT = {".flac", ".mp3", ".m4a", ".mp4", ".aac", ".wav", ".ogg", ".oga", ".opus", ".3gp",
-                                       ".amr", ".mka", ".mkv", ".webm", ".ac3", ".eac3", ".ec3", ".alac", ".aiff", ".aif", ".caf", ".ts"};
+                                       ".amr", ".mka", ".mkv", ".webm", ".ac3", ".eac3", ".ec3", ".alac", ".aiff", ".aif", ".caf", ".ts",
+                                       // FFmpeg
+                                       ".dsf", ".dff", ".ape", ".wv", ".tta", ".tak", ".wma", ".mpc", ".mp+", ".shn", ".w64", ".dts",
+                                       ".dtshd", ".thd", ".mlp", ".m4b", ".ra", ".rm", ".au", ".snd", ".mp2", ".spx"};
     private static final String[] COVER = {"cover", "folder", "front", "album", "albumart"};
 
     /** Every song MediaStore knows, in album / artist / title order. */
@@ -126,6 +129,16 @@ final class Library {
         } catch (RuntimeException ignored) {
         } finally {
             try { r.release(); } catch (Exception ignored) { }
+        }
+        if (title == null || artist == null) {   // Android couldn't read the tags: FFmpeg (DSF, APE, WavPack...)
+            String[] f = FFDecoder.tags(c, u);
+            if (f != null) {
+                if (title == null && !f[0].isEmpty()) title = f[0];
+                if (artist == null && !f[1].isEmpty()) artist = f[1];
+                if (album == null && !f[2].isEmpty()) album = f[2];
+                if (no == 0) try { no = Integer.parseInt(f[3]); } catch (NumberFormatException ignored) { }
+                if (dur == 0) try { dur = Long.parseLong(f[4]); } catch (NumberFormatException ignored) { }
+            }
         }
         if (title == null && fileName != null) title = fileName.contains(".") ? fileName.substring(0, fileName.lastIndexOf('.')) : fileName;
         return new Track(u, title, artist, album, -1, no, dur);

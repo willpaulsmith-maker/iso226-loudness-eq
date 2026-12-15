@@ -203,7 +203,7 @@ public class PlaybackService extends Service {
 
     void pushSettings() {
         lastVol = Prefs.volumeDb(this);
-        engine.settings(Prefs.virt(this), Prefs.loudness(this), lastVol);
+        engine.settings(Prefs.virt(this), Prefs.loudness(this), lastVol, prefs.getInt(Prefs.DECODER, 0) == 1);
     }
 
     // ---------------------------------------------------------------- media session and notification
@@ -277,6 +277,11 @@ public class PlaybackService extends Service {
                 Uri a = ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, t.albumId);
                 return c.getContentResolver().loadThumbnail(a, new Size(size, size), null);
             } catch (Exception ignored) { }
+        }
+        byte[] ff = FFDecoder.cover(c, t.uri);   // what Android can't read (DSF, APE, WavPack...)
+        if (ff != null) {
+            Bitmap b = decode(ff, size);
+            if (b != null) return b;
         }
         if (t.folderArt != null) {
             try (InputStream in = c.getContentResolver().openInputStream(t.folderArt)) {

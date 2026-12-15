@@ -10,8 +10,8 @@ android {
         applicationId 'com.willpaulsmith.iso226player'
         minSdk 29          // Android 10
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         externalNativeBuild { cmake { cFlags '-O2', '-Wall' } }
     }
@@ -20,7 +20,7 @@ android {
     if (project.hasProperty('ndkVer')) ndkVersion project.ndkVer
     externalNativeBuild {
         cmake {
-            path '../../headphones/app/src/main/cpp/CMakeLists.txt'   // the Headphone Virtualiser's engine, shared
+            path 'src/main/ffdec/CMakeLists.txt'   // the Headphone Virtualiser's engine (shared) and FFmpeg decoding
             if (project.hasProperty('cmakeVer')) version project.cmakeVer
         }
     }

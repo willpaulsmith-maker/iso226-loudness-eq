@@ -15,3 +15,5 @@ player/.gradle/
 player/app/build/
 player/app/.cxx/
 player/build/
+player/ffmpeg/
+player/.ffbuild/

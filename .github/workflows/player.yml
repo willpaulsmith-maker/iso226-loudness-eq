@@ -43,6 +43,18 @@ jobs:
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
           fi
+      - name: FFmpeg for Android (cached)
+        id: ffcache
+        uses: actions/cache@v4
+        with:
+          path: player/ffmpeg
+          key: ffmpeg-android-${{ hashFiles('player/scripts/build_ffmpeg_android.sh') }}
+      - name: Build FFmpeg for Android (when not cached)
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          NDK=$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
+          echo "NDK $NDK"
+          bash player/scripts/build_ffmpeg_android.sh "$NDK"
       - name: Build
         run: |
           NDK=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)

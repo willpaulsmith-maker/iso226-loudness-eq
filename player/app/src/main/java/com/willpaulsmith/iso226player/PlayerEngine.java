@@ -7,6 +7,7 @@ import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.util.Log;
 
@@ -17,9 +18,9 @@ import java.nio.ByteOrder;
 import java.util.Locale;
 
 /**
- * Plays one file: Android's own decoders (MediaExtractor + MediaCodec: FLAC, MP3, AAC/M4A, WAV, Ogg Vorbis, Opus and
- * whatever else the phone decodes), any channel layout, into the engine (virtualiser or not, bass, Vinyl feel, ISO 226
- * loudness, limiter), stereo out through an AudioTrack at the file's own sample rate.
+ * Plays one file: decoded by Android (MediaExtractor + MediaCodec) or by FFmpeg (FFDecoder: what Android can't play,
+ * or everything when the setting asks for it), any channel layout, into the engine (virtualiser or not, bass, Vinyl
+ * feel, ISO 226 loudness, limiter), stereo out through an AudioTrack at the file's own sample rate.
  */
 final class PlayerEngine {
     private static final String TAG = "ISO226Player";
@@ -29,6 +30,11 @@ final class PlayerEngine {
         void onError(String message);
     }
 
+    /** Stop or seek: leave the current output loop. */
+    private static final class Interrupted extends Exception {
+        Interrupted() { super(null, null, false, false); }
+    }
+
     private final Context ctx;
     private final Listener listener;
     private Thread thread;
@@ -36,26 +42,28 @@ final class PlayerEngine {
     private volatile long seekToUs = -1;
     private final Object pauseLock = new Object();
 
-    // what's playing (for the screen)
     volatile long durationUs = 0;
-    private volatile long baseUs = 0;      // position of the first frame written since the last (re)start
+    private volatile long baseUs = 0;      // position of the first frame written to the current output
     private volatile AudioTrack track;
     private volatile int rate = 0, channels = 0;
+    private long mask = 0;
     volatile String format = "";
-    volatile boolean surround = false;     // the file has more than two channels with sound in them
+    volatile boolean surround = false;
+    volatile String decoder = "";          // "Android" or "FFmpeg"
 
     private volatile long engine = 0;
     private volatile int[] hp, loud;
     private volatile float volDb;
     private volatile boolean settingsDirty = true;
+    private volatile boolean useFfmpeg = false;
 
     PlayerEngine(Context c, Listener l) { ctx = c.getApplicationContext(); listener = l; }
 
-    /** The engine settings (from Prefs) and the phone's volume (dB) for Adapt to the volume. */
-    void settings(int[] hp, int[] loud, float volumeDb) {
+    void settings(int[] hp, int[] loud, float volumeDb, boolean alwaysFfmpeg) {
         this.hp = hp;
         this.loud = loud;
         this.volDb = volumeDb;
+        this.useFfmpeg = alwaysFfmpeg;
         settingsDirty = true;
     }
 
@@ -68,9 +76,9 @@ final class PlayerEngine {
         durationUs = t.durationMs * 1000;
         surround = false;
         format = "";
+        decoder = "";
         framesIn = 0;
         peakIn = peakOut = 0;
-        bits = 0;
         thread = new Thread(() -> run(t), "decode");
         thread.start();
     }
@@ -119,6 +127,36 @@ final class PlayerEngine {
     // ---------------------------------------------------------------- the decode thread
     private void run(Track t) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        try {
+            boolean done = false;
+            if (!useFfmpeg || !FFDecoder.available) {
+                try {
+                    runAndroid(t);
+                    done = true;
+                } catch (Interrupted e) {
+                    done = true;
+                } catch (Throwable e) {
+                    Log.w(TAG, "Android's decoder: " + e);
+                    // nothing played yet and FFmpeg is here: let it try
+                    if (framesIn > 0 || !FFDecoder.available || stop) throw e;
+                }
+            }
+            if (!done && !stop) runFfmpeg(t);
+        } catch (Interrupted ignored) {
+        } catch (Throwable e) {
+            Log.e(TAG, "playback", e);
+            if (!stop) listener.onError(e.getMessage() == null ? e.toString() : e.getMessage());
+        } finally {
+            AudioTrack tr = track;
+            track = null;
+            if (tr != null) { try { tr.stop(); } catch (RuntimeException ignored) { } tr.release(); }
+            if (engine != 0) { Native.free(engine); engine = 0; }
+            rate = channels = 0;
+        }
+    }
+
+    /** Android's decoders. Throws if it can't play the file (before anything is heard, FFmpeg then tries). */
+    private void runAndroid(Track t) throws Exception {
         MediaExtractor ex = new MediaExtractor();
         MediaCodec codec = null;
         try {
@@ -130,42 +168,34 @@ final class PlayerEngine {
                 String m = f.getString(MediaFormat.KEY_MIME);
                 if (m != null && m.startsWith("audio/")) { ti = i; in = f; break; }
             }
-            if (ti < 0) throw new IllegalStateException("no audio in this file");
+            if (ti < 0) throw new IllegalStateException("no audio Android can read in this file");
             ex.selectTrack(ti);
             if (in.containsKey(MediaFormat.KEY_DURATION)) durationUs = in.getLong(MediaFormat.KEY_DURATION);
             String mime = in.getString(MediaFormat.KEY_MIME);
-            bits = in.containsKey("bits-per-sample") ? in.getInteger("bits-per-sample")
+            int bits = in.containsKey("bits-per-sample") ? in.getInteger("bits-per-sample")
                      : in.containsKey(MediaFormat.KEY_PCM_ENCODING) ? bitsOf(in.getInteger(MediaFormat.KEY_PCM_ENCODING)) : 0;
             codec = MediaCodec.createDecoderByType(mime);
             in.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);   // float out where the decoder can
             codec.configure(in, null, null, 0);
             codec.start();
-            String codecName = codecLabel(mime);
+            decoder = "Android";
+            String label = codecLabel(mime);
+            boolean lossless = mime.contains("flac") || mime.contains("raw") || mime.contains("alac") || mime.contains("wav");
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             boolean inputDone = false;
-            float[] fin = new float[0], fout = new float[0];
+            int enc = AudioFormat.ENCODING_PCM_16BIT;
+            float[] fin = new float[0];
             while (!stop) {
-                // seek
                 long sk = seekToUs;
                 if (sk >= 0) {
                     ex.seekTo(sk, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
                     codec.flush();
                     inputDone = false;
-                    AudioTrack tr = track;
-                    if (tr != null) { try { tr.pause(); tr.flush(); } catch (RuntimeException ignored) { } }
                     long at = ex.getSampleTime();
-                    baseUs = at >= 0 ? at : sk;
-                    if (tr != null) { tr.release(); track = null; }   // a fresh track: its position starts at 0 again
-                    seekToUs = -1;
+                    newOutputAt(at >= 0 ? at : sk);
                 }
-                // paused: wait (the track is paused too)
-                if (paused) {
-                    synchronized (pauseLock) {
-                        while (paused && !stop && seekToUs < 0) try { pauseLock.wait(200); } catch (InterruptedException ignored) { }
-                    }
-                    continue;
-                }
+                waitWhilePaused();
                 if (!inputDone) {
                     int ii = codec.dequeueInputBuffer(5000);
                     if (ii >= 0) {
@@ -181,18 +211,20 @@ final class PlayerEngine {
                     }
                 }
                 int oi = codec.dequeueOutputBuffer(info, 5000);
-                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    takeFormat(codec.getOutputFormat(), mime, codecName);
-                    continue;
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || (oi >= 0 && engine == 0)) {
+                    // (some decoders hand over audio without announcing its format first: take it from the codec)
+                    MediaFormat of = codec.getOutputFormat();
+                    int r = of.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? of.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+                    int ch = of.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
+                    enc = of.containsKey(MediaFormat.KEY_PCM_ENCODING) ? of.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
+                    long m = of.containsKey(MediaFormat.KEY_CHANNEL_MASK) ? (of.getInteger(MediaFormat.KEY_CHANNEL_MASK) & 0xffffffffL) >> 2 : 0;
+                    if (bits == 0) bits = bitsOf(enc);
+                    setFormat(r, ch, m, String.format(Locale.UK, "%s%s", label, bits > 0 && lossless ? " " + bits + "-bit" : ""));
+                    Log.i(TAG, "format (Android " + codec.getName() + "): " + of + ", encoding " + enc);
+                    if (oi < 0) continue;
                 }
                 if (oi < 0) continue;
-                // some decoders hand over audio without announcing its format first: take it from the codec
-                if (engine == 0) takeFormat(codec.getOutputFormat(), mime, codecName);
-                if (settingsDirty && engine != 0 && hp != null) {
-                    settingsDirty = false;
-                    Native.set(engine, hp, loud, volDb);
-                }
-                if (info.size > 0 && engine != 0) {
+                if (info.size > 0) {
                     ByteBuffer ob = codec.getOutputBuffer(oi);
                     ob.position(info.offset);
                     ob.limit(info.offset + info.size);
@@ -200,109 +232,153 @@ final class PlayerEngine {
                     int bps = enc == AudioFormat.ENCODING_PCM_FLOAT || enc == 22 ? 4 : enc == 21 ? 3 : 2;
                     int samples = info.size / bps, frames = samples / channels;
                     if (fin.length < samples) fin = new float[samples];
-                    if (fout.length < frames * 2) fout = new float[frames * 2];
                     toFloat(ob, enc, fin, samples);
                     codec.releaseOutputBuffer(oi, false);
-                    if (track == null) track = openTrack(rate);
-                    if (!paused && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) try { track.play(); } catch (RuntimeException ignored) { }
-                    float pi = 0, po = 0;
-                    for (int k = 0; k < samples; k++) pi = Math.max(pi, Math.abs(fin[k]));
-                    Native.processLayout(engine, fin, channels, mask, fout, frames);
-                    for (int k = 0; k < frames * 2; k++) po = Math.max(po, Math.abs(fout[k]));
-                    peakIn = Math.max(peakIn * 0.9f, pi);
-                    peakOut = Math.max(peakOut * 0.9f, po);
-                    framesIn += frames;
-                    long now = System.currentTimeMillis();
-                    if (now - lastLog > 2000) { lastLog = now; Log.i(TAG, "diag: " + diag()); }
-                    if (channels > 2 && Native.surroundSeen(engine)) surround = true;
-                    int off = 0;
-                    while (off < frames * 2 && !stop && seekToUs < 0) {
-                        int w = track.write(fout, off, frames * 2 - off, AudioTrack.WRITE_NON_BLOCKING);
-                        if (w < 0) throw new IllegalStateException("audio output error " + w);
-                        off += w;
-                        if (off < frames * 2) {
-                            if (paused) {   // hold the rest until playing again
-                                synchronized (pauseLock) {
-                                    while (paused && !stop && seekToUs < 0) try { pauseLock.wait(200); } catch (InterruptedException ignored) { }
-                                }
-                            } else {
-                                try { Thread.sleep(5); } catch (InterruptedException ignored) { }
-                            }
-                        }
-                    }
+                    try { deliver(fin, frames); } catch (Interrupted e) { if (stop) throw e; }
                 } else {
                     codec.releaseOutputBuffer(oi, false);
                 }
-                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                    // let the track play out what it holds, then say so
-                    AudioTrack tr = track;
-                    if (tr != null) {
-                        long end = System.currentTimeMillis() + 3000;
-                        int last = -1;
-                        while (!stop && seekToUs < 0 && System.currentTimeMillis() < end) {
-                            int head = tr.getPlaybackHeadPosition();
-                            if (head == last && !paused) break;
-                            last = head;
-                            try { Thread.sleep(100); } catch (InterruptedException ignored) { }
-                        }
-                    }
-                    if (!stop && seekToUs < 0) { listener.onEnded(); return; }
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0 && seekToUs < 0) {
+                    playOut();
+                    return;
                 }
             }
-        } catch (Throwable e) {
-            Log.e(TAG, "playback", e);
-            if (!stop) listener.onError(e.getMessage() == null ? e.toString() : e.getMessage());
+            throw new Interrupted();
         } finally {
             try { if (codec != null) { codec.stop(); codec.release(); } } catch (RuntimeException ignored) { }
             ex.release();
-            AudioTrack tr = track;
-            track = null;
-            if (tr != null) { try { tr.stop(); } catch (RuntimeException ignored) { } tr.release(); }
-            if (engine != 0) { Native.free(engine); engine = 0; }
-            rate = channels = 0;
         }
     }
 
-    private int bits, enc = AudioFormat.ENCODING_PCM_16BIT;
-    private long mask = 0;
+    /** FFmpeg's decoders. */
+    private void runFfmpeg(Track t) throws Exception {
+        try (ParcelFileDescriptor pfd = ctx.getContentResolver().openFileDescriptor(t.uri, "r")) {
+            if (pfd == null) throw new IllegalStateException("couldn't open the file");
+            String[] err = new String[1];
+            long h = FFDecoder.open(pfd.getFd(), err);
+            if (h == 0) throw new IllegalStateException(err[0] == null || err[0].isEmpty() ? "FFmpeg couldn't read this file" : err[0]);
+            try {
+                decoder = "FFmpeg";
+                long d = FFDecoder.durationUs(h);
+                if (d > 0) durationUs = d;
+                String codec = FFDecoder.codec(h);
+                int bits = FFDecoder.bits(h), r = FFDecoder.rate(h), ch = FFDecoder.channels(h);
+                String label = FFDecoder.label(codec);
+                if (bits == 1) label = "DSD";
+                else if (bits > 0 && !codec.startsWith("mp") && !codec.startsWith("aac") && !codec.equals("opus")
+                         && !codec.equals("vorbis") && !codec.startsWith("ac3") && !codec.equals("eac3") && !codec.equals("dca")
+                         && !codec.startsWith("wma") && !codec.startsWith("atrac"))
+                    label += " " + bits + "-bit";
+                setFormat(r, ch, FFDecoder.mask(h), label);
+                Log.i(TAG, "format (FFmpeg " + codec + "): " + format);
+                if (seekToUs < 0 && baseUs > 0) seekToUs = baseUs;
+                float[] buf = new float[2048 * Math.max(1, ch)];
+                while (!stop) {
+                    long sk = seekToUs;
+                    if (sk >= 0) {
+                        FFDecoder.seek(h, sk);
+                        newOutputAt(sk);
+                    }
+                    waitWhilePaused();
+                    int n = FFDecoder.read(h, buf, 2048);
+                    if (n < 0) throw new IllegalStateException("FFmpeg decoding error " + n);
+                    if (n == 0) {
+                        if (seekToUs >= 0) continue;
+                        playOut();
+                        return;
+                    }
+                    try { deliver(buf, n); } catch (Interrupted e) { if (stop) throw e; }
+                }
+                throw new Interrupted();
+            } finally {
+                FFDecoder.close(h);
+            }
+        }
+    }
 
-    private void takeFormat(MediaFormat of, String mime, String codecName) {
-        int r = of.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? of.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
-        int ch = of.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
-        enc = of.containsKey(MediaFormat.KEY_PCM_ENCODING) ? of.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
-        mask = of.containsKey(MediaFormat.KEY_CHANNEL_MASK) ? (of.getInteger(MediaFormat.KEY_CHANNEL_MASK) & 0xffffffffL) >> 2 : 0;
-        if (Long.bitCount(mask) != ch || ch <= 2) mask = 0;   // the engine's usual layout (mono = centre, stereo = front pair)
-        if (bits == 0) bits = bitsOf(enc);
+    // ---------------------------------------------------------------- shared output
+    private void setFormat(int r, int ch, long m, String label) {
+        if (Long.bitCount(m) != ch || ch <= 2) m = 0;   // the engine's usual layout (mono = centre, stereo = front pair)
+        mask = m;
         if (r != rate || ch != channels || engine == 0) {
-            if (track != null) { track.release(); track = null; }
+            AudioTrack tr = track;
+            track = null;
+            if (tr != null) tr.release();
             if (engine != 0) { Native.free(engine); engine = 0; }
             rate = r;
             channels = ch;
             engine = Native.create(r);
             settingsDirty = true;
         }
-        format = String.format(Locale.UK, "%s%s \u00b7 %s kHz \u00b7 %s", codecName, bits > 0 && lossless(mime) ? " " + bits + "-bit" : "",
-                khz(r), layoutName(ch));
-        Log.i(TAG, "format: " + of + " -> " + format + ", encoding " + enc + ", mask " + mask);
+        format = String.format(Locale.UK, "%s · %s kHz · %s", label, khz(r), layoutName(ch));
     }
 
-    // ---------------------------------------------------------------- diagnostics (shown on the Playing tab, and in the log)
-    private volatile long framesIn = 0;
-    private volatile float peakIn = 0, peakOut = 0;
-    private volatile long lastLog = 0;
-
-    /** One line about what the decode thread is doing. */
-    String diag() {
+    /** After a seek: a fresh output whose position starts at `us`. */
+    private void newOutputAt(long us) {
         AudioTrack tr = track;
-        String st = tr == null ? "no output" : tr.getPlayState() == AudioTrack.PLAYSTATE_PLAYING ? "output playing"
-                  : tr.getPlayState() == AudioTrack.PLAYSTATE_PAUSED ? "output paused" : "output stopped";
-        long head = 0;
-        try { if (tr != null) head = tr.getPlaybackHeadPosition() & 0xffffffffL; } catch (RuntimeException ignored) { }
-        return String.format(Locale.UK, "%s, %d Hz, %d ch; decoded %.1f s, in %s, out %s; played %.1f s",
-                st, rate, channels, rate > 0 ? framesIn / (double) rate : 0, db(peakIn), db(peakOut), rate > 0 ? head / (double) rate : 0);
+        track = null;
+        if (tr != null) { try { tr.pause(); tr.flush(); } catch (RuntimeException ignored) { } tr.release(); }
+        baseUs = us;
+        seekToUs = -1;
     }
 
-    private static String db(float p) { return p <= 1e-6f ? "silent" : String.format(Locale.UK, "%.0f dBFS", 20 * Math.log10(p)); }
+    private void waitWhilePaused() {
+        synchronized (pauseLock) {
+            while (paused && !stop && seekToUs < 0) try { pauseLock.wait(200); } catch (InterruptedException ignored) { }
+        }
+    }
+
+    private float[] fout = new float[0];
+
+    /** One decoded block through the engine to the output; throws Interrupted on stop or seek. */
+    private void deliver(float[] fin, int frames) throws Interrupted {
+        if (engine == 0 || frames <= 0) return;
+        if (settingsDirty && hp != null) {
+            settingsDirty = false;
+            Native.set(engine, hp, loud, volDb);
+        }
+        int samples = frames * channels;
+        if (fout.length < frames * 2) fout = new float[frames * 2];
+        float pi = 0, po = 0;
+        for (int k = 0; k < samples; k++) pi = Math.max(pi, Math.abs(fin[k]));
+        Native.processLayout(engine, fin, channels, mask, fout, frames);
+        for (int k = 0; k < frames * 2; k++) po = Math.max(po, Math.abs(fout[k]));
+        if (channels > 2 && Native.surroundSeen(engine)) surround = true;
+        peakIn = Math.max(peakIn * 0.9f, pi);
+        peakOut = Math.max(peakOut * 0.9f, po);
+        framesIn += frames;
+        if (track == null) track = openTrack(rate);
+        if (!paused && track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) try { track.play(); } catch (RuntimeException ignored) { }
+        int off = 0;
+        while (off < frames * 2) {
+            if (stop || seekToUs >= 0) throw new Interrupted();
+            int w = track.write(fout, off, frames * 2 - off, AudioTrack.WRITE_NON_BLOCKING);
+            if (w < 0) throw new IllegalStateException("audio output error " + w);
+            off += w;
+            if (off < frames * 2) {
+                if (paused) waitWhilePaused();
+                else try { Thread.sleep(5); } catch (InterruptedException ignored) { }
+            }
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastLog > 2000) { lastLog = now; Log.i(TAG, "diag: " + diag()); }
+    }
+
+    /** The end of the file: let the output play out what it holds, then say so. */
+    private void playOut() {
+        AudioTrack tr = track;
+        if (tr != null) {
+            long end = System.currentTimeMillis() + 3000;
+            int last = -1;
+            while (!stop && seekToUs < 0 && System.currentTimeMillis() < end) {
+                int head = tr.getPlaybackHeadPosition();
+                if (head == last && !paused) break;
+                last = head;
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { }
+            }
+        }
+        if (!stop && seekToUs < 0) listener.onEnded();
+    }
 
     private AudioTrack openTrack(int r) {
         AudioFormat f = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(r)
@@ -314,10 +390,31 @@ final class PlayerEngine {
                 .setAudioFormat(f).setTransferMode(AudioTrack.MODE_STREAM)
                 .setBufferSizeInBytes(Math.max(min * 2, r / 5 * 8))   // ~200 ms
                 .build();
+        if (t.getState() != AudioTrack.STATE_INITIALIZED) throw new IllegalStateException("the audio output didn't open at " + r + " Hz");
         if (!paused) t.play();
+        Log.i(TAG, "output: " + r + " Hz, buffer " + t.getBufferSizeInFrames() + " frames, state " + t.getState());
         return t;
     }
 
+    // ---------------------------------------------------------------- diagnostics (the Playing tab, and the log)
+    private volatile long framesIn = 0;
+    private volatile float peakIn = 0, peakOut = 0;
+    private long lastLog = 0;
+
+    String diag() {
+        AudioTrack tr = track;
+        String st = tr == null ? "no output" : tr.getPlayState() == AudioTrack.PLAYSTATE_PLAYING ? "output playing"
+                  : tr.getPlayState() == AudioTrack.PLAYSTATE_PAUSED ? "output paused" : "output stopped";
+        long head = 0;
+        try { if (tr != null) head = tr.getPlaybackHeadPosition() & 0xffffffffL; } catch (RuntimeException ignored) { }
+        return String.format(Locale.UK, "%s decoder, %s, %d Hz, %d ch; decoded %.1f s, in %s, out %s; played %.1f s",
+                decoder.isEmpty() ? "no" : decoder, st, rate, channels, rate > 0 ? framesIn / (double) rate : 0, db(peakIn),
+                db(peakOut), rate > 0 ? head / (double) rate : 0);
+    }
+
+    private static String db(float p) { return p <= 1e-6f ? "silent" : String.format(Locale.UK, "%.0f dBFS", 20 * Math.log10(p)); }
+
+    // ---------------------------------------------------------------- helpers
     private static void toFloat(ByteBuffer b, int enc, float[] out, int n) {
         switch (enc) {
             case AudioFormat.ENCODING_PCM_FLOAT:
@@ -339,10 +436,6 @@ final class PlayerEngine {
 
     private static int bitsOf(int enc) {
         return enc == AudioFormat.ENCODING_PCM_FLOAT ? 0 : enc == 22 ? 32 : enc == 21 ? 24 : enc == AudioFormat.ENCODING_PCM_8BIT ? 8 : 16;
-    }
-
-    private static boolean lossless(String mime) {
-        return mime.contains("flac") || mime.contains("raw") || mime.contains("alac") || mime.contains("wav");
     }
 
     private static String codecLabel(String mime) {
