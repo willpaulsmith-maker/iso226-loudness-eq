@@ -30,7 +30,6 @@ for r in 96000 192000; do
     -sample_fmt s32 -ar $r -c:a flac "$D/t$((r / 1000))_51noise.flac"
 done
 ls -la "$D"
-adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb install -r -g "$APK" || exit 1
 adb shell appops set $PKG POST_NOTIFICATION allow >/dev/null 2>&1
 adb shell mkdir -p /sdcard/Music
@@ -61,6 +60,7 @@ for spec in t44_heavy.flac:0:heavy t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t
   else
     echo "  FAIL  $f: ${last:-no diagnostics in the log}"
     adb logcat -d | grep -iE "AndroidRuntime|F DEBUG|F libc|ISO226" | grep -vE "diag:" | tail -20
+    adb root >/dev/null 2>&1; sleep 3; adb wait-for-device   # root only for the dump: files copied as root aren't readable
     P2=$(adb shell pidof $PKG | tr -d '\r')
     if [ -n "$P2" ]; then
       adb shell kill -3 $P2; sleep 3
@@ -70,6 +70,7 @@ for spec in t44_heavy.flac:0:heavy t.flac:0 t.mp3:0 t.m4a:0 t.wav:0 t51.flac:0 t
     else
       echo "  (the app isn't running)"
     fi
+    adb unroot >/dev/null 2>&1; sleep 3; adb wait-for-device
     fails=$((fails + 1))
   fi
 done
