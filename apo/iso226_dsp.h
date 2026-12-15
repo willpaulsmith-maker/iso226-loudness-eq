@@ -73,6 +73,7 @@ struct Coeffs {
     int n = 0;         // number of active biquads
     int softclip = 0;  // keepLevel is on (no preamp); the APO's Limiter catches the peaks
     double limThr = 0.891;  // the Limiter's ceiling: -1 dBFS, raised when Windows turns the volume down after us
+    double gain = 1.0;      // pre-gain (v28): the input turned down before everything (vinyl, the filters), for headroom
     Biquad bq[MAXB];
 };
 

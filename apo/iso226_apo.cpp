@@ -6,6 +6,7 @@
 //     ListenDb, RefDb, StrengthPct, LimitDb, Enabled, Extrapolate, KeepLevel, HoldTreble (v17)
 //     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters),
 //     VinylNoisePct, VinylWowPct (v23)
+//     PreGainCutDb (v28): 0..12, the input turned down by that much before everything, while the filter or Vinyl is on
 //
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -367,7 +368,8 @@ private:
         const int n = m_local.n;
         const double pre = m_local.pre;
         const bool vin = m_localV.on != 0;
-        if (n == 0 && pre == 1.0 && !vin && !m_lim.active()) {  // bypass
+        const double gTarget = m_local.gain;
+        if (n == 0 && pre == 1.0 && !vin && !m_lim.active() && gTarget == 1.0 && m_gain == 1.0) {  // bypass
             m_vin.frame(m_localV, nullptr);  // (just notes that the vinyl stage is off)
             return;
         }
@@ -376,6 +378,13 @@ private:
         m_lim.thr = m_local.limThr;
         for (UINT32 i = 0; i < frames; ++i) {
             for (UINT32 c = 0; c < ch; ++c) f[c] = (double)buf[i * ch + c];
+            // pre-gain first (eased over ~10 ms, so moving the slider doesn't click)
+            if (m_gain != gTarget) {
+                m_gain += (gTarget - m_gain) * m_gainStep;
+                if (std::fabs(m_gain - gTarget) < 1e-6) m_gain = gTarget;
+            }
+            if (m_gain != 1.0)
+                for (UINT32 c = 0; c < ch; ++c) f[c] *= m_gain;
             if (vin) m_vin.frame(m_localV, f);   // vinyl stage first, then the loudness filters
             for (UINT32 c = 0; c < ch; ++c) {
                 double x = f[c] * pre;
@@ -512,6 +521,9 @@ private:
         vp.wow = (int)ReadDword(key, L"VinylWowPct", 0);
         vinyl::Coeffs cv;
         vinyl::design(vp, fs, cv);
+        const DWORD cut = std::min<DWORD>(ReadDword(key, L"PreGainCutDb", 0), 12);
+        c.gain = (p.enabled || vp.enabled) && cut > 0 ? std::pow(10.0, -(double)cut / 20.0) : 1.0;
+        m_gainStep = 1.0 - std::exp(-1.0 / (0.01 * fs));
 
         EnterCriticalSection(&m_cs);
         m_pending = c;
@@ -542,6 +554,8 @@ private:
     iso226::Coeffs m_local;         // RT thread only
     vinyl::Coeffs m_localV;         // RT thread only
     vinyl::Processor m_vin;         // RT thread only
+    double m_gain = 1.0;            // RT thread only: the pre-gain now, easing to m_local.gain
+    double m_gainStep = 0.002;      // (written by the worker: a double, read whole on x64)
     unsigned m_localVer = 0;        // RT thread only
     std::vector<double> m_state;    // RT thread only: 2 doubles per biquad per channel
     std::vector<double> m_frame;    // RT thread only: one frame between the filters and the limiter

@@ -84,7 +84,7 @@ s = []
 
 # ---------------------------------------------------------------- cover / overview
 s += [Spacer(1, 18 * mm), P("ISO 226 Loudness Compensation", title),
-      P("User manual for ISO226Loudness.exe version 27 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
+      P("User manual for ISO226Loudness.exe version 28 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
 s.append(P("1. What it does", h1))
 s.append(P("Human hearing is not equally sensitive at all frequencies, and the difference grows as the volume drops. "
            "At low listening levels the ear loses bass and, to a lesser extent, extreme treble, so music sounds thin. "
@@ -140,7 +140,7 @@ s.append(P("3. The window", h1))
 s.append(P("The window can be resized to any size and maximised; when it is smaller than the controls need, scroll bars appear and the mouse wheel scrolls it (hold Shift to scroll sideways). It has two tabs across the top: <b>Settings</b>, where everything below "
            "is, and <b>About</b>, which shows the program's version number and has a button that opens this manual. On the Settings tab, the curve at the top shows the "
            "gain being applied from 20 Hz to 20 kHz (the red line; it turns grey when the filter is switched off). Below it are "
-           "the four loudness sliders, the tick-boxes and the drop-down for the treble above 12.5 kHz, the Vinyl feel tick-box with "
+           "the four loudness sliders and the pre-gain, the tick-boxes and the drop-down for the treble above 12.5 kHz, the Vinyl feel tick-box with "
            "its five sliders, the device list and four buttons."))
 s.append(P("Sliders", h2))
 s.append(table([
@@ -148,7 +148,8 @@ s.append(table([
     ["Listening level (dB SPL)", "10 - 120 (default 60)", "Your estimate of how loud the music is at your ears. This is the main control. Lower values give more bass and treble lift."],
     ["Reference level (dB SPL)", "10 - 120 (default 83)", "The level at which the music is assumed to sound correctly balanced, so no correction is needed. 83 dB is a common studio and cinema reference. Raise it for more correction at a given listening level, lower it for less."],
     ["Strength (%)", "0 - 100 (default 100)", "Scales the whole correction. 50% applies half of the calculated boost and cut."],
-    ["Max boost / cut (dB)", "3 - 30 (default 15)", "Limits the largest boost or cut at any frequency. Lower it if your speakers or headphones cannot take large bass boosts."]],
+    ["Max boost / cut (dB)", "3 - 30 (default 15)", "Limits the largest boost or cut at any frequency. Lower it if your speakers or headphones cannot take large bass boosts."],
+    ["Pre-gain (headroom) (v28)", "-12 - 0 dB (default 0, off)", "Turns the sound down before everything else (Vinyl and the loudness filters), so their boosts have room and the limiter rarely has to squeeze loud passages; make up the level with the volume. The Windows volume can't do this: it comes after the filter. Applies while the filter or Vinyl is on; with Keep overall level unticked, the automatic cut comes on top."]],
     [38 * mm, 34 * mm, W - 72 * mm]))
 s.append(P("Tick-boxes", h2))
 s.append(table([
@@ -257,7 +258,7 @@ s.append(table([
     ["Stereo and surround (for example 6-channel PCM over HDMI)", "Both work, and the filter is applied to every channel of a stream, including a subwoofer/LFE channel. The log shows the stream format Windows chose (for example <font face='Courier'>ch=6 ... fs=96000</font>). Surround only reaches the filter if the player uses <b>shared-mode</b> WASAPI and the device's format (Sound control panel > device > Advanced, and Configure) is a multichannel one. A player in WASAPI <b>Exclusive</b> mode bypasses the filter; turn off 'Allow applications to take exclusive control' in the device's Advanced tab, or choose the player's shared-mode output, to make it pass through."],
     ["Stereo material suddenly plays as 5.1, or the sound changes after setting the device to 5.1", "Setting a device to 5.1 in Configure makes Windows add its own 'Home Theater' speaker-fill effect, which spreads stereo over all the speakers. Set the device back to Stereo (Configure > Stereo) if you do not want that, and use Uninstall followed by a restart if the device is in an odd state."],
     ["Nothing works and you are not sure why", "Press Attach once on a single device, play audio for ten seconds, then open <font face='Courier'>C:\\ProgramData\\ISO226APO\\status.txt</font> and <font face='Courier'>apo.log</font>. The status file says whether the driver file exists and loads, whether the Windows Audio service is running, and lists the effect entries of each device. A healthy log contains lines for <i>LockForProcess</i> and <i>first APOProcess</i> from AUDIODG.EXE. If it does not, work through the rows above, then try Uninstall, a restart, and a single Attach."],
-    ["Sound is distorted or harsh on loud tracks", "Lower Max boost/cut or Strength, or untick <b>Keep overall level</b> so the program cuts the volume to make room for the boosts."],
+    ["Sound is distorted or harsh on loud tracks", "Set a <b>Pre-gain</b> of about the boost you use (for example -6 dB), lower Max boost/cut or Strength, or untick <b>Keep overall level</b> so the program cuts the volume to make room for the boosts."],
     ["Sound is too quiet", "Tick <b>Keep overall level</b> (default). If it is already ticked, raise your player or system volume; the bass boost is applied at the listening level you chose."],
     ["The exe disappears or will not run", "Windows Defender or SmartScreen may have removed or blocked it because it is not signed. Open Windows Security > Virus and threat protection > Protection history, restore it and choose Allow on device. Right-click the file > Properties > Unblock if that box is shown."],
     ["No log file", "The log (<font face='Courier'>C:\\ProgramData\\ISO226APO\\apo.log</font>) is created when you press Attach and is filled when an app plays audio on an attached device. ProgramData is a hidden folder; paste the path into the Explorer address bar."],
