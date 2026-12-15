@@ -1,0 +1,47 @@
+# Screenshots of the four Android apps (bin/*.apk) for the user manuals: an emulator walks through each app
+# (docs/screens/take_screens.sh) and the pictures are committed to docs/img/android/ on the android branch.
+name: Manual screenshots
+
+on:
+  push:
+    paths: ['docs/screens/**', '.github/workflows/manual-screens.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: android-branch-apk
+  cancel-in-progress: false
+
+jobs:
+  screens:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q ffmpeg >/dev/null
+      - name: Enable KVM (for the emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Take the screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash docs/screens/take_screens.sh docs/img/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: docs/img/android
+      - name: Commit the screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/img/android
+          git commit -m "Manual screenshots from $(git rev-parse --short HEAD) [skip ci]" || exit 0
+          for i in 1 2 3; do git pull --rebase -q origin android && git push -q origin HEAD:android && break; sleep 5; done
