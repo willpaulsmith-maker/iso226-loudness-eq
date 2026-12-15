@@ -129,30 +129,51 @@ void brir_unref(BrirSet *s) {
     free(s);
 }
 
-// Windowed-sinc resampling (offline), Blackman window, 48 zero crossings each side (scaled when lowering the rate).
-static float *resample(const float *x, int n, int stride, int rin, int rout, int *nout) {
+// Windowed-sinc resampling (offline) of all nch channels at once, Blackman window, 48 zero crossings each side (scaled
+// when lowering the rate). The kernel is tabulated (TAB points per input sample, linear in between) and each output
+// sample's weights are worked out once for every channel. out[c] gets m samples each (malloc'd).
+#define TAB 512
+static int resample_all(const float *x, int nch, int n, int rin, int rout, float **out, int *nout) {
     double ratio = (double)rout / rin, fc = ratio < 1 ? ratio * 0.97 : 0.97;
     int m = (int)ceil(n * ratio);
-    float *y = calloc(m > 0 ? m : 1, sizeof(float));
-    if (!y) return NULL;
     int W = (int)ceil(48.0 / fc);
+    int nt = W * TAB + 2;
+    float *tab = malloc(sizeof(float) * nt), *w = malloc(sizeof(float) * (2 * W + 2)),
+          *xc = malloc(sizeof(float) * (size_t)nch * n);
+    int ok = tab && w && xc;
+    for (int c = 0; c < nch; c++) { out[c] = ok ? calloc(m > 0 ? m : 1, sizeof(float)) : NULL; if (!out[c]) ok = 0; }
+    if (!ok) {
+        free(tab); free(w); free(xc);
+        for (int c = 0; c < nch; c++) { free(out[c]); out[c] = NULL; }
+        return -1;
+    }
+    for (int i = 0; i < nt; i++) {
+        double u = (double)i / TAB, a = fc * u, wpos = u / W;
+        double sn = a < 1e-9 ? 1.0 : sin(M_PI * a) / (M_PI * a);
+        tab[i] = wpos >= 1 ? 0.0f : (float)(fc * sn * (0.42 + 0.5 * cos(M_PI * wpos) + 0.08 * cos(2 * M_PI * wpos)));
+    }
+    for (int c = 0; c < nch; c++)
+        for (int k = 0; k < n; k++) xc[(size_t)c * n + k] = x[(size_t)k * nch + c];
     for (int i = 0; i < m; i++) {
         double t = i / ratio;
-        int c = (int)floor(t);
-        double acc = 0;
-        for (int k = c - W + 1; k <= c + W; k++) {
-            if (k < 0 || k >= n) continue;
-            double u = t - k, a = fc * u;
-            double s = fabs(a) < 1e-9 ? 1.0 : sin(M_PI * a) / (M_PI * a);
-            double wpos = u / W;   // -1..1
-            if (wpos <= -1 || wpos >= 1) continue;
-            double w = 0.42 + 0.5 * cos(M_PI * wpos) + 0.08 * cos(2 * M_PI * wpos);
-            acc += x[(size_t)k * stride] * fc * s * w;
+        int c0 = (int)floor(t);
+        int k0 = c0 - W + 1 < 0 ? 0 : c0 - W + 1, k1 = c0 + W > n - 1 ? n - 1 : c0 + W, nk = k1 - k0 + 1;
+        for (int k = 0; k < nk; k++) {
+            double p = fabs(t - (k0 + k)) * TAB;
+            int j = (int)p;
+            float f = (float)(p - j);
+            w[k] = j >= nt - 1 ? 0.0f : tab[j] + f * (tab[j + 1] - tab[j]);
         }
-        y[i] = (float)acc;
+        for (int c = 0; c < nch; c++) {
+            const float *xi = xc + (size_t)c * n + k0;
+            float acc = 0;
+            for (int k = 0; k < nk; k++) acc += xi[k] * w[k];
+            out[c][i] = acc;
+        }
     }
+    free(tab); free(w); free(xc);
     *nout = m;
-    return y;
+    return 0;
 }
 
 BrirSet *brir_parse(const float *data, int nch, int frames, int rate, int out_rate, char *err, int errlen) {
@@ -193,6 +214,17 @@ BrirSet *brir_parse(const float *data, int nch, int frames, int rate, int out_ra
     s->refs = 1;
     s->rate = out_rate;
     int len = 0;
+    float *rs[16] = {0};
+    int rn = 0;
+    if (rate != out_rate) {
+        // (NaNs out first: they'd spread through the filter)
+        float *clean = malloc(sizeof(float) * (size_t)nch * used);
+        if (!clean) { brir_unref(s); snprintf(err, errlen, "out of memory"); return NULL; }
+        for (size_t i = 0; i < (size_t)nch * used; i++) clean[i] = data[i] == data[i] ? data[i] : 0.0f;
+        int r = resample_all(clean, nch, used, rate, out_rate, rs, &rn);
+        free(clean);
+        if (r) { brir_unref(s); snprintf(err, errlen, "out of memory"); return NULL; }
+    }
     for (int c = 0; c < nch; c++) {
         int sp = map[c][0], ear = map[c][1], n;
         float *y;
@@ -201,9 +233,11 @@ BrirSet *brir_parse(const float *data, int nch, int frames, int rate, int out_ra
             y = malloc(sizeof(float) * n);
             if (y) for (int i = 0; i < n; i++) { float v = data[(size_t)i * nch + c]; y[i] = v == v ? v : 0.0f; }
         } else {
-            y = resample(data + c, used, nch, rate, out_rate, &n);
+            y = rs[c];
+            rs[c] = NULL;
+            n = rn;
         }
-        if (!y) { brir_unref(s); snprintf(err, errlen, "out of memory"); return NULL; }
+        if (!y) { for (int k = c; k < nch; k++) free(rs[k]); brir_unref(s); snprintf(err, errlen, "out of memory"); return NULL; }
         free(s->ir[sp][ear]);
         s->ir[sp][ear] = y;
         if (n > len) len = n;
