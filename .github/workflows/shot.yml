@@ -5,6 +5,8 @@ on:
 jobs:
   shot:
     runs-on: windows-2022
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -22,5 +24,7 @@ jobs:
           $p.Refresh(); [W]::MoveWindow($p.MainWindowHandle, 0, 0, 900, 1060, $true); [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 3
           $b = New-Object Drawing.Bitmap 900, 1060; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\shot.png")
           "alive: $(-not $p.HasExited)"
-      - uses: actions/upload-artifact@v4
-        with: { name: shot, path: shot.png }
+      - shell: pwsh
+        run: |
+          git config user.name ci; git config user.email ci@example.com
+          git add -f shot.png; git commit -qm "shot [skip ci]"; git push -q origin HEAD:tmp-v30-shot
