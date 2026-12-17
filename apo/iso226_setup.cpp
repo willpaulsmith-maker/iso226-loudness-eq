@@ -67,15 +67,15 @@ static DWORD GetDw(const wchar_t* sub, const wchar_t* name, DWORD def) {
     return v;
 }
 static bool SetDwAll(const int* vals) {
-    static const wchar_t* names[16] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel",
+    static const wchar_t* names[18] = {L"ListenDb", L"RefDb", L"StrengthPct", L"LimitDb", L"Enabled", L"Extrapolate", L"KeepLevel",
                                        L"VinylEnabled", L"VinylAmountPct", L"VinylMonoHz", L"VinylWarmthPct", L"HoldTreble",
-                                       L"FollowVolume", L"VinylNoisePct", L"VinylWowPct", L"PreGainCutDb"};
+                                       L"FollowVolume", L"VinylNoisePct", L"VinylWowPct", L"PreGainCutDb", L"VocalEnabled", L"VocalAmountPct"};
     HKEY k;
     // open asking for set-value only (all a standard user is granted); create it only if it's missing
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, KEY_SET_VALUE | W64, &k) != ERROR_SUCCESS &&
         RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, nullptr, 0, KEY_SET_VALUE | W64, nullptr, &k, nullptr) != ERROR_SUCCESS)
         return false;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 18; ++i) {
         DWORD v = (DWORD)vals[i];
         RegSetValueExW(k, names[i], 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
     }
@@ -608,12 +608,12 @@ enum {
     ID_ENABLED = 210, ID_EXTRAP, ID_LEGACY, ID_KEEP, ID_VINYL, ID_HOLD, ID_FOLLOW,
     ID_LIST = 220, ID_ATTACH = 230, ID_REFRESH, ID_UNINSTALL, ID_LOG, ID_STATUS = 240,
     ID_TAB = 250, ID_ABOUT, ID_MANUAL,
-    ID_PREGAIN = 260,
+    ID_PREGAIN = 260, ID_VOCAL, ID_VOCAMT,
     ID_LBL = 300
 };
 // sliders 0-3: loudness, 4-6: vinyl (amount, mono bass, warmth); checkboxes 0-3: loudness, 4: vinyl,
 // 5: hold treble above 12.5 kHz (loudness), 6: follow Windows volume
-constexpr int NTB = 10, NCHK = 7;   // sliders: 0-3 the curve, 4-8 Vinyl, 9 the pre-gain (v28)
+constexpr int NTB = 11, NCHK = 8;   // sliders: 0-3 the curve, 4-8 Vinyl, 9 the pre-gain (v28), 10 vocal amount (v30)
 static HWND g_main, g_tb[NTB], g_lbl[NTB], g_chk[NCHK], g_list, g_status;
 static RECT GRAPH = {10, 10, 690, 215};
 static double g_s = 1.0;
@@ -622,7 +622,7 @@ static HWND g_btn[4];
 static bool g_ready = false;
 
 // ------------------------------------------------------------------ About tab: name and version
-#define APP_VERSION L"29"
+#define APP_VERSION L"30"
 static HWND g_tab, g_about, g_manual;
 
 // The user manual: the copy the installer puts beside the program, else the one on GitHub.
@@ -659,7 +659,7 @@ static void ShowPage(int page) {
 }
 static const wchar_t* LABELS[NTB] = {L"Listening level (dB SPL)", L"Reference level (dB SPL)", L"Strength (%)", L"Max boost / cut (dB)",
                                      L"Vinyl amount (%)", L"Mono bass below (Hz)", L"Warmth (%)", L"Surface noise (%)",
-                                     L"Wow & flutter (%)", L"Pre-gain (headroom)"};
+                                     L"Wow & flutter (%)", L"Pre-gain (headroom)", L"Vocal amount (%)"};
 static std::vector<Endpoint> g_eps;
 
 // Follow Windows volume: the default output's master volume in dB (0 = full; nothing if unknown).
@@ -716,23 +716,26 @@ static void SetStatus(const std::wstring& s) { SetWindowTextW(g_status, s.c_str(
 static void PushSettings(bool save = true) {
     iso226::Params p = CurrentParams();
     vinyl::Params v = CurrentVinyl();
+    const bool vocal = SendMessageW(g_chk[7], BM_GETCHECK, 0, 0) == BST_CHECKED;
     for (int i = 0; i < NTB; ++i) {
         wchar_t t[96];
         const int pos = (int)SendMessageW(g_tb[i], TBM_GETPOS, 0, 0);
         if (i == 9) wsprintfW(t, pos == 0 ? L"%s: 0 dB (off)" : L"%s: %d dB", LABELS[i], pos);
+        else if (i == 10) wsprintfW(t, pos == 0 ? L"%s: 0 (does nothing)" : L"%s: %d", LABELS[i], pos);
         else if ((i == 5 && pos < 40) || (i >= 7 && pos == 0)) wsprintfW(t, L"%s: off", LABELS[i]);
         else if (i == 0 && Following() && g_volOk) {
             const int now = std::max(0, (int)std::lround(pos + g_volDb));
             wsprintfW(t, L"Listening level at full volume: %d (now %d)", pos, now);
         } else wsprintfW(t, L"%s: %d", LABELS[i], pos);
         SetWindowTextW(g_lbl[i], t);
-        EnableWindow(g_tb[i], i < 4 || i == 9 || v.enabled);
-        EnableWindow(g_lbl[i], i < 4 || i == 9 || v.enabled);
+        const bool en = i < 4 || i == 9 || (i == 10 ? vocal : v.enabled);
+        EnableWindow(g_tb[i], en);
+        EnableWindow(g_lbl[i], en);
     }
     const int cut = -(int)SendMessageW(g_tb[9], TBM_GETPOS, 0, 0);   // the slider runs -12..0
-    int vals[16] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel,
+    int vals[18] = {p.listen, p.ref, p.strength, p.limit, p.enabled, p.extrapolate, p.keepLevel,
                     v.enabled, v.amount, v.monoHz, v.warmth, p.holdTreble, Following() ? 1 : 0, v.noise, v.wow,
-                    std::min(12, std::max(0, cut))};
+                    std::min(12, std::max(0, cut)), vocal ? 1 : 0, (int)SendMessageW(g_tb[10], TBM_GETPOS, 0, 0)};
     if (save && !SetDwAll(vals)) {
         // settings key not yet open to users (portable exe, or a version before the installer did it):
         // one UAC prompt, once, then never again
@@ -957,7 +960,7 @@ static void DoUninstall() {
 // The window can be made as small as you like; below the size the controls need, it scrolls.
 static int g_sx = 0;   // (g_sy is declared above ShowPage) scroll position of the page, in pixels
 static int MinContentW() { return (int)(680 * g_s); }
-static int MinContentH() { return g_page == 1 ? (int)(200 * g_s) : (int)(760 * g_s); }
+static int MinContentH() { return g_page == 1 ? (int)(200 * g_s) : (int)(820 * g_s); }
 static void Layout(HWND h);
 static bool CanScroll(int bar) {
     SCROLLINFO si = {sizeof si, SIF_RANGE | SIF_PAGE};
@@ -1026,14 +1029,15 @@ static void Layout(HWND h) {
     P(g_tab, 0, 0, W, tabH);
     P(g_about, 2 * m, tabH + 2 * m, W - 4 * m, (int)(80 * g_s));
     P(g_manual, 2 * m, tabH + 2 * m + (int)(80 * g_s) + m, (int)(180 * g_s), btnH);
-    int avail = H - tabH - (NTB * rowH + 5 * chkH + btnH + stH) - 9 * m;
+    int avail = H - tabH - (NTB * rowH + 6 * chkH + btnH + stH) - 9 * m;
     int graphH = std::max(avail * 42 / 100, (int)(90 * g_s));
     int listH = std::max(avail - graphH, (int)(70 * g_s));
     int y = tabH + m;
     GRAPH = {m + ox, y + oy, W - m + ox, y + graphH + oy};
     y += graphH + m;
     const int lw = (int)(240 * g_s);
-    for (int i : {0, 1, 2, 3, 9}) {   // the curve, then the pre-gain (v28)
+    for (int i : {0, 1, 2, 3, 9, -1, 10}) {   // the curve, the pre-gain (v28), then the vocal enhancement (v30)
+        if (i < 0) { P(g_chk[7], m, y + m / 4, std::max(W - 2 * m, 100), chkH); y += chkH + m / 4; continue; }
         P(g_lbl[i], m, y + (rowH - lblH) / 2, lw, lblH);
         P(g_tb[i], m + lw, y, std::max(W - 2 * m - lw, 50), rowH);
         y += rowH;
@@ -1089,14 +1093,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                                (int)GetDw(SETTINGS, L"StrengthPct", 100), (int)GetDw(SETTINGS, L"LimitDb", 15),
                                (int)GetDw(SETTINGS, L"VinylAmountPct", 100), (int)GetDw(SETTINGS, L"VinylMonoHz", 150),
                                (int)GetDw(SETTINGS, L"VinylWarmthPct", 30), (int)GetDw(SETTINGS, L"VinylNoisePct", 0),
-                               (int)GetDw(SETTINGS, L"VinylWowPct", 0), -(int)GetDw(SETTINGS, L"PreGainCutDb", 0)};
+                               (int)GetDw(SETTINGS, L"VinylWowPct", 0), -(int)GetDw(SETTINGS, L"PreGainCutDb", 0),
+                               (int)GetDw(SETTINGS, L"VocalAmountPct", 50)};
         // v23: Vinyl amount and Warmth go to 300 % (100 % is the v16 sound); noise and wow are new, off by default
-        const int lo[NTB] = {10, 10, 0, 3, 0, 0, 0, 0, 0, -12}, hi[NTB] = {120, 120, 100, 30, 300, 300, 300, 100, 100, 0};
-        const int tic[NTB] = {10, 10, 10, 3, 25, 50, 25, 10, 10, 3};
+        const int lo[NTB] = {10, 10, 0, 3, 0, 0, 0, 0, 0, -12, 0}, hi[NTB] = {120, 120, 100, 30, 300, 300, 300, 100, 100, 0, 100};
+        const int tic[NTB] = {10, 10, 10, 3, 25, 50, 25, 10, 10, 3, 10};
         for (int i = 0; i < NTB; ++i) {
             const int y = 225 + i * 34;
             g_lbl[i] = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 10, y + 4, 230, 20, h, (HMENU)(INT_PTR)(ID_LBL + i), nullptr, nullptr);
-            g_tb[i] = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_AUTOTICKS, 245, y, 445, 30, h, (HMENU)(INT_PTR)(i == 9 ? ID_PREGAIN : ID_LISTEN + i), nullptr, nullptr);
+            g_tb[i] = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_AUTOTICKS, 245, y, 445, 30, h, (HMENU)(INT_PTR)(i == 9 ? ID_PREGAIN : i == 10 ? ID_VOCAMT : ID_LISTEN + i), nullptr, nullptr);
             SendMessageW(g_tb[i], TBM_SETRANGEMIN, FALSE, lo[i]);   // (not TBM_SETRANGE: its MAKELONG can't hold -12)
             SendMessageW(g_tb[i], TBM_SETRANGEMAX, TRUE, hi[i]);
             SendMessageW(g_tb[i], TBM_SETTICFREQ, tic[i], 0);
@@ -1123,6 +1128,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_chk[6] = CreateWindowExW(0, L"BUTTON", L"Follow Windows volume (set Listening level for full volume; turning Windows down adds more loudness)",
                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 450, 600, 20, h, (HMENU)ID_FOLLOW, nullptr, nullptr);
         SendMessageW(g_chk[6], BM_SETCHECK, GetDw(SETTINGS, L"FollowVolume", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
+        g_chk[7] = CreateWindowExW(0, L"BUTTON", L"Vocal enhancement (voices lifted, the rest turned down under them while someone speaks or sings)",
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 472, 600, 20, h, (HMENU)ID_VOCAL, nullptr, nullptr);
+        SendMessageW(g_chk[7], BM_SETCHECK, GetDw(SETTINGS, L"VocalEnabled", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
         ReadDefaultVolume();
         SetTimer(h, 1, 300, nullptr);   // follows the volume in the label and the graph
         for (int i = 0; i < NCHK; ++i) SendMessageW(g_chk[i], WM_SETFONT, (WPARAM)font, TRUE);
@@ -1201,7 +1209,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
-        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_FOLLOW: PushSettings(); break;
+        case ID_ENABLED: case ID_EXTRAP: case ID_KEEP: case ID_VINYL: case ID_FOLLOW: case ID_VOCAL: PushSettings(); break;
         case ID_HOLD: if (HIWORD(w) == CBN_SELCHANGE) PushSettings(); break;
         case ID_MANUAL: OpenManual(h); break;
         case ID_ATTACH: DoAttach(); break;

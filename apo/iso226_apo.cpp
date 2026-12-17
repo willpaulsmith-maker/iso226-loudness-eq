@@ -7,6 +7,8 @@
 //     VinylEnabled, VinylAmountPct, VinylMonoHz, VinylWarmthPct (v16: vinyl stage before the ISO filters),
 //     VinylNoisePct, VinylWowPct (v23)
 //     PreGainCutDb (v28): 0..12, the input turned down by that much before everything, while the filter or Vinyl is on
+//     VocalEnabled, VocalAmountPct (v30): vocal enhancement right after the pre-gain (pc_vocal.c, Surround Player's):
+//       voices (the centre channel, or what left and right have in common) lifted, the rest ducked under them
 //
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -27,6 +29,9 @@
 
 #include "iso226_dsp.h"
 #include "vinyl_dsp.h"
+extern "C" {
+#include "pc_vocal.h"
+}
 
 // {48A686E6-241A-428D-B4B5-677587FBA0A1}
 static const CLSID CLSID_ISO226APO =
@@ -262,6 +267,9 @@ public:
         m_frame.assign(m_ch ? m_ch : 1, 0.0);
         m_lim.init(fmt.fFramesPerSecond);
         m_vin.init(m_ch, fmt.dwChannelMask, fmt.fFramesPerSecond);   // (sizes the wow delay line: not on the audio thread)
+        pc_vocal_free(&m_voc);   // (allocates: here, not on the audio thread)
+        m_voc = pc_vocal_create((int)fmt.fFramesPerSecond);
+        m_mask = fmt.dwChannelMask ? fmt.dwChannelMask : (m_ch == 2 ? 0x3 : m_ch == 6 ? 0x60F : m_ch == 8 ? 0x63F : 0);
         m_localV = vinyl::Coeffs();
         m_fs.store(fmt.fFramesPerSecond);
         m_localVer = 0;  // force pull of fresh coefficients
@@ -291,6 +299,7 @@ public:
             std::fill(m_state.begin(), m_state.end(), 0.0);  // let filter tails die
             m_lim.reset();
             m_vin.reset();
+            if (m_voc) pc_vocal_reset(m_voc);
             return;
         }
         if (ci->u32BufferFlags != BUFFER_VALID || m_ch == 0) return;
@@ -320,6 +329,7 @@ private:
         CloseHandle(m_stop);
         CloseHandle(m_wake);
         CloseHandle(m_reg);
+        pc_vocal_free(&m_voc);
         DeleteCriticalSection(&m_cs);
         --g_objects;
     }
@@ -369,22 +379,29 @@ private:
         const double pre = m_local.pre;
         const bool vin = m_localV.on != 0;
         const double gTarget = m_local.gain;
-        if (n == 0 && pre == 1.0 && !vin && !m_lim.active() && gTarget == 1.0 && m_gain == 1.0) {  // bypass
+        const UINT32 ch = m_ch;
+        // pre-gain first (eased over ~10 ms, so moving the slider doesn't click), then the vocal enhancement
+        if (m_gain != gTarget || m_gain != 1.0)
+            for (UINT32 i = 0; i < frames; ++i) {
+                if (m_gain != gTarget) {
+                    m_gain += (gTarget - m_gain) * m_gainStep;
+                    if (std::fabs(m_gain - gTarget) < 1e-6) m_gain = gTarget;
+                }
+                if (m_gain != 1.0)
+                    for (UINT32 c = 0; c < ch; ++c) buf[i * ch + c] = (float)(buf[i * ch + c] * m_gain);
+            }
+        if (m_voc && m_mask) {   // (ramps itself in and out; untouched at 0)
+            void* d[1] = {buf};
+            pc_vocal_process(m_voc, d, (int)frames, (int)ch, PC_VOCAL_FLT, m_mask, m_local.vocal);
+        }
+        if (n == 0 && pre == 1.0 && !vin && !m_lim.active()) {  // bypass
             m_vin.frame(m_localV, nullptr);  // (just notes that the vinyl stage is off)
             return;
         }
-        const UINT32 ch = m_ch;
         double* f = m_frame.data();
         m_lim.thr = m_local.limThr;
         for (UINT32 i = 0; i < frames; ++i) {
             for (UINT32 c = 0; c < ch; ++c) f[c] = (double)buf[i * ch + c];
-            // pre-gain first (eased over ~10 ms, so moving the slider doesn't click)
-            if (m_gain != gTarget) {
-                m_gain += (gTarget - m_gain) * m_gainStep;
-                if (std::fabs(m_gain - gTarget) < 1e-6) m_gain = gTarget;
-            }
-            if (m_gain != 1.0)
-                for (UINT32 c = 0; c < ch; ++c) f[c] *= m_gain;
             if (vin) m_vin.frame(m_localV, f);   // vinyl stage first, then the loudness filters
             for (UINT32 c = 0; c < ch; ++c) {
                 double x = f[c] * pre;
@@ -522,7 +539,9 @@ private:
         vinyl::Coeffs cv;
         vinyl::design(vp, fs, cv);
         const DWORD cut = std::min<DWORD>(ReadDword(key, L"PreGainCutDb", 0), 12);
-        c.gain = (p.enabled || vp.enabled) && cut > 0 ? std::pow(10.0, -(double)cut / 20.0) : 1.0;
+        const DWORD voc = ReadDword(key, L"VocalEnabled", 0) ? std::min<DWORD>(ReadDword(key, L"VocalAmountPct", 50), 100) : 0;
+        c.vocal = voc / 100.0;
+        c.gain = (p.enabled || vp.enabled || voc > 0) && cut > 0 ? std::pow(10.0, -(double)cut / 20.0) : 1.0;
         m_gainStep = 1.0 - std::exp(-1.0 / (0.01 * fs));
 
         EnterCriticalSection(&m_cs);
@@ -554,6 +573,8 @@ private:
     iso226::Coeffs m_local;         // RT thread only
     vinyl::Coeffs m_localV;         // RT thread only
     vinyl::Processor m_vin;         // RT thread only
+    PCVocal* m_voc = nullptr;       // vocal enhancement (made in LockForProcess; RT thread only after that)
+    unsigned long long m_mask = 0;  // the stream's speaker layout (WAVE bits)
     double m_gain = 1.0;            // RT thread only: the pre-gain now, easing to m_local.gain
     double m_gainStep = 0.002;      // (written by the worker: a double, read whole on x64)
     unsigned m_localVer = 0;        // RT thread only

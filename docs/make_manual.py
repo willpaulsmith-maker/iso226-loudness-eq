@@ -84,7 +84,7 @@ s = []
 
 # ---------------------------------------------------------------- cover / overview
 s += [Spacer(1, 18 * mm), P("ISO 226 Loudness Compensation", title),
-      P("User manual for ISO226Loudness.exe version 29 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
+      P("User manual for ISO226Loudness.exe version 30 - system-wide equal-loudness (Fletcher-Munson) EQ for Windows 11", subtitle)]
 s.append(P("1. What it does", h1))
 s.append(P("Human hearing is not equally sensitive at all frequencies, and the difference grows as the volume drops. "
            "At low listening levels the ear loses bass and, to a lesser extent, extreme treble, so music sounds thin. "
@@ -149,7 +149,7 @@ s.append(table([
     ["Reference level (dB SPL)", "10 - 120 (default 83)", "The level at which the music is assumed to sound correctly balanced, so no correction is needed. 83 dB is a common studio and cinema reference. Raise it for more correction at a given listening level, lower it for less."],
     ["Strength (%)", "0 - 100 (default 100)", "Scales the whole correction. 50% applies half of the calculated boost and cut."],
     ["Max boost / cut (dB)", "3 - 30 (default 15)", "Limits the largest boost or cut at any frequency. Lower it if your speakers or headphones cannot take large bass boosts."],
-    ["Pre-gain (headroom) (v28)", "-12 - 0 dB (default 0, off)", "Turns the sound down before everything else (Vinyl and the loudness filters), so their boosts have room and the limiter rarely has to squeeze loud passages; make up the level with the volume. The Windows volume can't do this: it comes after the filter. Applies while the filter or Vinyl is on; with Keep overall level unticked, the automatic cut comes on top."]],
+    ["Pre-gain (headroom) (v28)", "-12 - 0 dB (default 0, off)", "Turns the sound down before everything else (Vinyl and the loudness filters), so their boosts have room and the limiter rarely has to squeeze loud passages; make up the level with the volume. The Windows volume can't do this: it comes after the filter. Applies while the filter, Vinyl or Vocal enhancement is on; with Keep overall level unticked, the automatic cut comes on top."]],
     [38 * mm, 34 * mm, W - 72 * mm]))
 s.append(P("Tick-boxes", h2))
 s.append(table([
@@ -161,6 +161,14 @@ s.append(table([
     ["Above 12.5 kHz (drop-down)", "ISO 226 has no data above 12.5 kHz, so you choose what the treble correction does there. <b>Fade to flat</b> (default): the boost tapers off to nothing by about 16 kHz. <b>Hold the 12.5 kHz boost</b>: keeps the 12.5 kHz gain level up to 20 kHz. <b>Continue the slope, up to the bass boost</b>: carries on the rise from 10 to 12.5 kHz at the same rate (in dB per octave), but never higher than the bass boost at the same listening level (the gain at 20 Hz), nor the Max boost / cut setting. When listening louder than the reference, the same applies to the cut. The graph shows the result."],
     ["Follow Windows volume", "Off by default. When ticked, the Listening level slider means the level at <b>full</b> Windows volume, and the filter follows the Windows volume from there: turn Windows down 10 dB and it corrects as if you were listening 10 dB quieter, with more bass and treble, like the loudness control on a hi-fi amplifier. The slider's label then also shows the level in use now, and the graph follows the volume. When Windows does the volume in software (most HDMI and USB outputs), turning down also gives the limiter room, so it stops trimming peaks that the lower volume would never let reach full scale. It follows only the main Windows volume, not an app's own volume slider, the Volume Mixer, or the volume on your amplifier or TV."]],
     [52 * mm, W - 52 * mm]))
+s.append(P("Vocal enhancement (v30)", h2))
+s.append(P("Tick <b>Vocal enhancement</b> (under Pre-gain) and set <b>Vocal amount</b> to bring voices forward: they are lifted, by "
+           "up to about 12 dB at 100% where speech is clearest, and everything else is turned down by up to 14 dB in the same range "
+           "while someone speaks or sings. It looks for the voice in the centre channel (films) and in the middle between left and "
+           "right (most music), so a snare or a solo there comes up too; sound at one side only is left alone. It works on its own, "
+           "with the loudness filter and Vinyl on or off, comes right after the pre-gain, and has its own limiter, so it never clips. "
+           "0% does nothing; start around 50%. If loud passages sound squeezed, lower the Pre-gain. It is the same effect as in "
+           "Surround Player and Surround Bridge."))
 s.append(P("Vinyl feel", h2))
 s.append(P("Tick <b>Vinyl feel</b> to run the sound through a stage that imitates a record played on a turntable, before the "
            "loudness correction. Its sliders are greyed out while it is off. 100% on Vinyl amount and Warmth is a realistic, "
