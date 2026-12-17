@@ -31,7 +31,7 @@ public class MainActivity extends Activity {
     private GraphView graph;
     private TextView status, followInfo, carInfo, dumpInfo;
     private View followGroup, fixedGroup;
-    private View vinylGroup;
+    private View vinylGroup, vocalGroup;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private float dp;
 
@@ -209,6 +209,23 @@ public class MainActivity extends Activity {
             refresh();
         });
         vinylGroup.setVisibility(vin.isChecked() ? View.VISIBLE : View.GONE);
+
+        // ---- vocal presence
+        heading("Vocals");
+        Switch voc = addSwitch("Vocal presence (voices clearer)", Prefs.VOCAL, false);
+        LinearLayout vcg = group();
+        addSlider(vcg, "Amount", "%d %%", Prefs.VOCAL_PCT, 50, 0, 100);
+        note(vcg, "Lifts the range where voices are clearest (about +7 dB at 3 kHz at 100 %) and takes a little mud out of the "
+                + "low mids: the green line on the graph. Through Android's equaliser it can't tell a voice from the instruments "
+                + "around it, so it can't turn those down while someone speaks as the Windows version and the Headphone "
+                + "Virtualiser do; start around 50 %.");
+        vocalGroup = vcg;
+        voc.setOnCheckedChangeListener((v, c) -> {
+            prefs.edit().putBoolean(Prefs.VOCAL, c).apply();
+            vocalGroup.setVisibility(c ? View.VISIBLE : View.GONE);
+            refresh();
+        });
+        vocalGroup.setVisibility(voc.isChecked() ? View.VISIBLE : View.GONE);
         note(col, "The mono bass, crosstalk, warmth, surface noise and wow & flutter of the Windows version need to "
                 + "mix the channels, add harmonics or noise, or delay the sound, which Android's system-wide equaliser "
                 + "can't do without a rooted phone.");

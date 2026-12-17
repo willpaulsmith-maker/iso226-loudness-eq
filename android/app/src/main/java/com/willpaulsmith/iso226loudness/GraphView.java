@@ -7,12 +7,12 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
 
-/** The loudness curve (red) and the vinyl tone (blue), 20 Hz - 20 kHz, as the Windows program draws them. */
+/** The loudness curve (red), the vinyl tone (blue) and the vocal presence (green), 20 Hz - 20 kHz, as the Windows program draws them. */
 public class GraphView extends View {
     private Dsp.Params params = new Dsp.Params();
     private boolean active = true;
     private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG), zero = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint red = new Paint(Paint.ANTI_ALIAS_FLAG), blue = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint red = new Paint(Paint.ANTI_ALIAS_FLAG), blue = new Paint(Paint.ANTI_ALIAS_FLAG), green = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
 
@@ -28,6 +28,10 @@ public class GraphView extends View {
         red.setStrokeWidth(2.5f * dp);
         blue.set(red);
         blue.setColor(Color.rgb(52, 120, 200));
+        green.setStyle(Paint.Style.STROKE);
+        green.setStrokeWidth(blue.getStrokeWidth());
+        green.setAntiAlias(true);
+        green.setColor(Color.rgb(46, 160, 90));
         text.setColor(textColor);
         text.setTextSize(11 * dp);
     }
@@ -48,12 +52,14 @@ public class GraphView extends View {
     protected void onDraw(Canvas c) {
         final int N = 160;
         double[] t = Dsp.targetGains(params);
-        double[] f = new double[N], lo = new double[N], vi = new double[N];
+        double[] f = new double[N], lo = new double[N], vi = new double[N], vo = new double[N];
         double ymin = -5, ymax = 5;
         for (int i = 0; i < N; ++i) {
             f[i] = 20.0 * Math.pow(1000.0, i / (N - 1.0));
             lo[i] = active ? Dsp.loudnessDb(t, params.trebleMode, params.limit, f[i]) : 0;
             vi[i] = params.vinyl ? Dsp.vinylDb(params.vinylAmount, f[i]) : 0;
+            vo[i] = params.vocal ? Dsp.vocalDb(params.vocalAmount, f[i]) : 0;
+            if (params.vocal) { ymin = Math.min(ymin, vo[i]); ymax = Math.max(ymax, vo[i]); }
             ymin = Math.min(ymin, lo[i]);
             ymax = Math.max(ymax, lo[i]);
             if (params.vinyl && f[i] >= 25) { ymin = Math.min(ymin, vi[i]); ymax = Math.max(ymax, vi[i]); }
@@ -81,13 +87,15 @@ public class GraphView extends View {
             c.drawLine(L, y, W - R, y, d == 0 ? zero : grid);
             c.drawText(String.valueOf(d), L - 5 * dp, y + 4 * dp, text);
         }
-        Path pl = new Path(), pv = new Path();
+        Path pl = new Path(), pv = new Path(), po = new Path();
         for (int i = 0; i < N; ++i) {
             float x = (float) X.applyAsDouble(f[i]);
             float yl = (float) Y.applyAsDouble(lo[i]), yv = (float) Y.applyAsDouble(Math.max(vi[i], ymin));
-            if (i == 0) { pl.moveTo(x, yl); pv.moveTo(x, yv); } else { pl.lineTo(x, yl); pv.lineTo(x, yv); }
+            float yo = (float) Y.applyAsDouble(vo[i]);
+            if (i == 0) { pl.moveTo(x, yl); pv.moveTo(x, yv); po.moveTo(x, yo); } else { pl.lineTo(x, yl); pv.lineTo(x, yv); po.lineTo(x, yo); }
         }
         if (params.vinyl) c.drawPath(pv, blue);
+        if (params.vocal) c.drawPath(po, green);
         c.drawPath(pl, red);
 
         text.setTextAlign(Paint.Align.LEFT);
@@ -98,6 +106,11 @@ public class GraphView extends View {
             ly += 15 * dp;
             c.drawLine(lx, ly - 4 * dp, lx + 16 * dp, ly - 4 * dp, blue);
             c.drawText("Vinyl tone", lx + 22 * dp, ly, text);
+        }
+        if (params.vocal) {
+            ly += 15 * dp;
+            c.drawLine(lx, ly - 4 * dp, lx + 16 * dp, ly - 4 * dp, green);
+            c.drawText("Vocals", lx + 22 * dp, ly, text);
         }
     }
 }

@@ -48,6 +48,10 @@ diagnostics (decoded and played time, input and output level) to help if somethi
   - **Pre-gain (headroom)** (1.5.1): turns the sound down by up to 12 dB before anything else (vinyl, bass, the room,
     loudness), so their boosts have room and the final −1 dBFS limiter rarely has to squeeze loud passages. Make up the
     level with the volume. 0 dB is off.
+  - **Vocal enhancement** (1.6.0): tick it and set **Amount** (0–100 %) to bring voices forward: they are lifted, by up to about
+    12 dB at 100 %, and everything else is turned down by up to 14 dB in the same range while someone speaks or sings. It looks
+    for the voice in the centre channel (films) and in the middle between left and right (most music), so a snare or a solo
+    there comes up too; sound at one side only is left alone. It comes right after the pre-gain. 0 % does nothing.
   - **Bass**: −12 to +12 dB at 100 Hz.
   - **Loudness (ISO 226)**: on or off, and **Adapt to the volume**: on, the listening level follows the volume buttons
     (set the level your headphones play at full volume); off, a fixed listening level. Reference level, strength, max

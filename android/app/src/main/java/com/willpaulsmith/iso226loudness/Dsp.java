@@ -35,6 +35,8 @@ final class Dsp {
         int trebleMode = 0;
         boolean vinyl = false;
         int vinylAmount = 100;   // 0..300 (100 = the old full amount of the 200 Hz lift)
+        boolean vocal = false;
+        int vocalAmount = 50;    // 0..100 %
     }
 
     // ---------------------------------------------------------------- ISO 226
@@ -133,6 +135,19 @@ final class Dsp {
         return r;
     }
 
+    /**
+     * Vocal presence (dB) at f. Surround Player's vocal enhancement lifts the voice (the centre, or what left and right
+     * have in common) and ducks everything else under it while someone speaks; an equaliser can't tell a voice from the
+     * rest, so here it is only the lift, gentler, and a little less low-mid mud: at 100 % +7 dB at 3 kHz, +5 dB at 1.1 kHz,
+     * -2 dB at 250 Hz.
+     */
+    static double vocalDb(int amountPct, double f) {
+        double a = Math.min(Math.max(amountPct, 0), 100) / 100.0;
+        if (a == 0) return 0;
+        return magDb(peaking(1100.0, 5.0 * a, 0.9), f) + magDb(peaking(3000.0, 7.0 * a, 1.2), f)
+                + magDb(peaking(250.0, -2.0 * a, 0.8), f);
+    }
+
     private static int cachedAmount = -1;
     private static double[][] cachedTone;
 
@@ -185,13 +200,14 @@ final class Dsp {
         CUTOFF[n - 1] = 24000f;
     }
 
-    /** The gain of every band, loudness plus (if on) vinyl. */
+    /** The gain of every band, loudness plus (if on) vinyl and vocal presence. */
     static float[] bandGains(Params p) {
         double[] t = targetGains(p);
         float[] g = new float[CENTRE.length];
         for (int i = 0; i < g.length; ++i) {
             double v = loudnessDb(t, p.trebleMode, p.limit, CENTRE[i]);
             if (p.vinyl) v += vinylDb(p.vinylAmount, CENTRE[i]);
+            if (p.vocal) v += vocalDb(p.vocalAmount, CENTRE[i]);
             g[i] = (float) v;
         }
         return g;

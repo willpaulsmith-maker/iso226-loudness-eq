@@ -10,8 +10,8 @@ android {
         applicationId 'com.willpaulsmith.iso226player'
         minSdk 29          // Android 10
         targetSdk 34
-        versionCode 7
-        versionName '1.5.1'
+        versionCode 8
+        versionName '1.6.0'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         externalNativeBuild { cmake { cFlags '-O2', '-Wall' } }
     }

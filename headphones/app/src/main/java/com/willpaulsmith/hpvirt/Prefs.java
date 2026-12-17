@@ -17,6 +17,8 @@ final class Prefs {
     static final String ROOM = "room";               // 0 small, 1 medium, 2 large
     static final String ROOM_PCT = "room_pct";
     static final String BASS = "bass";               // dB, -12..12
+    static final String VOCAL = "vocal";             // vocal enhancement on
+    static final String VOCAL_PCT = "vocal_pct";     // its amount, 0..100 %
     static final String PRE = "pre_gain";            // dB, -12..0: the input turned down before everything else
     static final String MODEL = "room_model";        // 0 modelled (head model + reflections + reverb), 1 measured (BRIR)
     static final String BRIR_EQ = "brir_eq";         // BRIR: equalise to flat
@@ -48,7 +50,8 @@ final class Prefs {
     static int[] virt(Context c) {
         SharedPreferences s = get(c);
         return new int[] {s.getBoolean(VIRT, true) ? 1 : 0, s.getInt(ROOM, 1), s.getInt(ROOM_PCT, 70), s.getInt(BASS, 0),
-                s.getInt(MODEL, 0), s.getBoolean(BRIR_EQ, true) ? 1 : 0, s.getInt(PRE, 0)};
+                s.getInt(MODEL, 0), s.getBoolean(BRIR_EQ, true) ? 1 : 0, s.getInt(PRE, 0),
+                s.getBoolean(VOCAL, false) ? s.getInt(VOCAL_PCT, 50) : 0};
     }
 
     /** The engine's loudness settings, in hp_jni.c's order. */

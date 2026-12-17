@@ -1,5 +1,5 @@
 // hptool <in.f32> <out.f32> <rate> [ch=2 (input channels; 6 = 5.1, 8 = 7.1) virt=1 room=1 roompct=70 bass=0 loud=0 listen=60 ref=83 vinyl=0 vamount=100 treble=0 block=960
-//         model=0 (1 BRIR) beq=1 brir=<raw f32 file> brirch=14 brirrate=48000 mswap=<frame: toggle the model>]
+//         vocal=0 (percent) model=0 (1 BRIR) beq=1 brir=<raw f32 file> brirch=14 brirrate=48000 mswap=<frame: toggle the model>]
 // Raw interleaved float stereo in and out (ffmpeg -f f32le -ac 2).
 #include "hp_virt.h"   // build: see .github/workflows/headphones.yml
 #include <stdio.h>
@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(k, "ref")) l.ref_db = (int)v; else if (!strcmp(k, "vinyl")) l.vinyl = (int)v;
         else if (!strcmp(k, "vamount")) l.vinyl_amount_pct = (int)v; else if (!strcmp(k, "treble")) l.treble_mode = (int)v; else if (!strcmp(k, "vwow")) l.vinyl_wow_pct = (int)v; else if (!strcmp(k, "vnoise")) l.vinyl_noise_pct = (int)v;
         else if (!strcmp(k, "block")) block = (int)v; else if (!strcmp(k, "swap")) swap = (int)v; else if (!strcmp(k, "ch")) ch = (int)v;
-        else if (!strcmp(k, "model")) s.model = (int)v; else if (!strcmp(k, "pre")) s.pre_db = (float)v; else if (!strcmp(k, "beq")) s.brir_eq = (int)v;
+        else if (!strcmp(k, "model")) s.model = (int)v; else if (!strcmp(k, "pre")) s.pre_db = (float)v; else if (!strcmp(k, "vocal")) s.vocal_pct = (int)v; else if (!strcmp(k, "beq")) s.brir_eq = (int)v;
         else if (!strcmp(k, "brirch")) brirch = (int)v; else if (!strcmp(k, "brirrate")) brirrate = (int)v;
         else if (!strcmp(k, "mswap")) mswap = (int)v;
     }

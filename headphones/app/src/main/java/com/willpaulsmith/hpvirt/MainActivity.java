@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     private long startingUntil = 0;   // the switch stays on while the service starts
     private TextView status, setupText, followInfo;
     private Button grantRecord;
-    private View setupGroup, followGroup, fixedGroup, vinylGroup, loudGroup, virtGroup, sizeGroup, brirGroup;
+    private View setupGroup, followGroup, fixedGroup, vinylGroup, vocalGroup, loudGroup, virtGroup, sizeGroup, brirGroup;
     private TextView brirInfo;
     private GraphView graph;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -155,6 +155,16 @@ public class MainActivity extends Activity {
         addSlider(col, "Pre-gain (headroom)", Prefs.PRE, 0, -12, 0, v -> v == 0 ? "0 dB (off)" : v + " dB");
         note(col, "Turns the sound down before everything else, so the boosts that follow (bass, the room, loudness, vinyl warmth) "
                 + "have room to work and the final limiter rarely has to squeeze loud passages. Make up the level with the volume.");
+
+        heading(col, "Vocals");
+        Switch voc = addSwitch(col, "Vocal enhancement", Prefs.VOCAL, false);
+        LinearLayout vcg = group(col);
+        addSlider(vcg, "Amount", Prefs.VOCAL_PCT, 50, 0, 100, v -> v == 0 ? "0 % (does nothing)" : v + " %");
+        note(vcg, "Brings voices forward: lifts them, and turns the rest down in the same range while someone speaks or sings. It looks "
+                + "for the voice in the centre channel (films) and in the middle between left and right (most music), so a snare or "
+                + "a solo there comes up too. Sound at one side only is left alone. If loud passages sound squeezed, lower Pre-gain.");
+        vocalGroup = vcg;
+        voc.setOnCheckedChangeListener((v, c) -> { prefs.edit().putBoolean(Prefs.VOCAL, c).apply(); show(); });
 
         // ---- virtualiser
         heading(col, "Headphone virtualisation");
@@ -435,6 +445,7 @@ public class MainActivity extends Activity {
         brirGroup.setVisibility(measured ? View.VISIBLE : View.GONE);
         loudGroup.setVisibility(prefs.getBoolean(Prefs.LOUD, false) ? View.VISIBLE : View.GONE);
         vinylGroup.setVisibility(prefs.getBoolean(Prefs.VINYL, false) ? View.VISIBLE : View.GONE);
+        vocalGroup.setVisibility(prefs.getBoolean(Prefs.VOCAL, false) ? View.VISIBLE : View.GONE);
         refresh();
     }
 

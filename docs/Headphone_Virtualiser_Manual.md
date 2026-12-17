@@ -82,6 +82,10 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
 - **Pre-gain (headroom)** (1.2.3): turns the sound down by up to 12 dB before anything else (vinyl, bass, the room,
   loudness), so their boosts have room and the final −1 dBFS limiter rarely has to squeeze loud passages. Make up the
   level with the volume. 0 dB is off.
+- **Vocal enhancement** (1.3.0): tick it and set **Amount** (0–100 %) to bring voices forward: they are lifted, by up to about
+  12 dB at 100 %, and everything else is turned down by up to 14 dB in the same range while someone speaks or sings. It looks
+  for the voice in the centre channel (films) and in the middle between left and right (most music), so a snare or a solo
+  there comes up too; sound at one side only is left alone. It comes right after the pre-gain. 0 % does nothing.
 - **Bass**: a 100 Hz shelf from −12 to +12 dB.
 - **Loudness (ISO 226)**: as in the ISO 226 Loudness app. **Follow the phone's volume buttons** (set the level
   your headphones play at full volume) or a **fixed level**; reference level, strength, max boost / cut,

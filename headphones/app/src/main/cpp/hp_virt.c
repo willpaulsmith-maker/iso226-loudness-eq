@@ -1,6 +1,7 @@
 // Headphone virtualiser (see hp_virt.h for the chain and the model).
 #include "hp_virt.h"
 #include "hp_brir.h"
+#include "pc_vocal.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -716,6 +717,8 @@ struct HPChain {
     uint64_t mask;          // the input layout the designs are for
     int nch;
     PCLoud *vinyl, *loud;   // two pc_loudness instances: Vinyl before the room, loudness after
+    PCVocal *vocal;         // vocal enhancement, after the pre-gain
+    float voc_amt;          // 0..1
     Virt *v, *vnext;
     int fade;
     float bass_now, bass_want;
@@ -744,6 +747,7 @@ HPChain *hp_create(int rate) {
     pthread_mutex_init(&c->lock, NULL);
     c->vinyl = pc_loud_create((int)c->fs);
     c->loud = pc_loud_create((int)c->fs);
+    c->vocal = pc_vocal_create((int)c->fs);
     HPSettings off = {0, 1, 70, 0, 0, 1};
     c->mask = 0x3;
     c->nch = 2;
@@ -760,6 +764,7 @@ void hp_free(HPChain *c) {
     if (!c) return;
     pc_loud_free(&c->vinyl);
     pc_loud_free(&c->loud);
+    pc_vocal_free(&c->vocal);
     virt_free(c->v);
     virt_free(c->vnext);
     virt_free(c->pend_virt);
@@ -817,6 +822,8 @@ static void apply_pending(HPChain *c) {
         c->bass_want = c->pend.bass_db;
         float pd = c->pend.pre_db < -12 ? -12 : c->pend.pre_db > 0 ? 0 : c->pend.pre_db;
         c->pre_want = pd == pd ? powf(10.0f, pd / 20.0f) : 1.0f;
+        int vp = c->pend.vocal_pct;
+        c->voc_amt = vp <= 0 ? 0.0f : vp >= 100 ? 1.0f : vp / 100.0f;
     }
     if (c->pend_virt && !c->vnext) {   // start a crossfade to the new design
         c->vnext = c->pend_virt;
@@ -846,6 +853,7 @@ static void relayout(HPChain *c, int nch, uint64_t mask) {
     c->vnext = NULL;
     memset(c->bz, 0, sizeof c->bz);
     pc_loud_reset(c->vinyl);
+    pc_vocal_reset(c->vocal);
 }
 
 void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *out, int frames) {
@@ -865,6 +873,11 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
                 for (int k = 0; k < nch; k++) p[nch * i + k] *= g;
             }
             c->pre_now = c->pre_want;
+        }
+        // 0b. vocal enhancement (ramps itself in and out; a bit-exact bypass at 0)
+        {
+            void *d[1] = {p};
+            pc_vocal_process(c->vocal, d, n, nch, PC_VOCAL_FLT, mask, c->voc_amt);
         }
         float *o = out + 2 * off;
         // surround content? (anything outside front left / right)

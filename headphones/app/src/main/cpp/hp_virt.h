@@ -1,7 +1,7 @@
 // Headphone virtualiser: stereo in, binaural stereo out, as if from two loudspeakers at +-30 degrees in a room.
 //
 // The chain (hp_process, interleaved float stereo, in place):
-//   Vinyl feel (pc_loudness.c, before everything: it shapes the "record") -> bass shelf (100 Hz)
+//   [pre-gain -> vocal enhancement (pc_vocal.c)] -> Vinyl feel (pc_loudness.c, before everything: it shapes the "record") -> bass shelf (100 Hz)
 //   -> virtualiser (head model + early reflections + late reverb) -> ISO 226 loudness (pc_loudness.c)
 //   -> limiter (linked, no latency, -1 dBFS)
 //
@@ -40,6 +40,8 @@ typedef struct {
                          // for your own headphones, e.g. Impulcifer's with headphone compensation)
     float pre_db;        // pre-gain, -12..0 dB: the input turned down before everything else (headroom for the
                          // boosts that follow, so the final limiter rarely has to act)
+    int vocal_pct;       // vocal enhancement, 0..100 % (0 = off): voices lifted, the rest ducked under them, right after
+                         // the pre-gain (pc_vocal.c, Surround Player's)
 } HPSettings;
 
 typedef struct HPChain HPChain;

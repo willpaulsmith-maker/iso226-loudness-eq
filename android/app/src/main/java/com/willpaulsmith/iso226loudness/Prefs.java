@@ -23,6 +23,8 @@ final class Prefs {
     static final String TREBLE = "treble_mode";       // 0 fade, 1 hold, 2 continue the slope
     static final String VINYL = "vinyl";
     static final String VINYL_AMT = "vinyl_amount";
+    static final String VOCAL = "vocal";            // vocal presence on
+    static final String VOCAL_PCT = "vocal_pct";    // its amount, 0..100 %
     static final String BOOT = "start_at_boot";
     // car edition
     static final String PER_APP = "per_app";          // the filter on each app's session (follows the music to Android Auto)
@@ -60,6 +62,8 @@ final class Prefs {
         p.trebleMode = trebleMode(c);
         p.vinyl = s.getBoolean(VINYL, false);
         p.vinylAmount = s.getInt(VINYL_AMT, 100);
+        p.vocal = s.getBoolean(VOCAL, false);
+        p.vocalAmount = s.getInt(VOCAL_PCT, 50);
         return p;
     }
 

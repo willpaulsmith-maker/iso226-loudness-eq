@@ -31,6 +31,11 @@ your browser or file manager when Android asks.
   - **Pre-gain (headroom)** (1.3): turns the sound down by up to 12 dB before the filter, so its boosts have room
     and the limiter rarely has to squeeze loud passages. Make up the level with the volume. With Keep overall level
     off, the automatic cut by the largest boost comes on top of this.
+  - **Vocal presence** (1.4, the car edition 1.2): tick it and set **Amount** (0–100 %) to make voices clearer: the range where
+    speech is clearest is lifted (about +7 dB at 3 kHz and +5 dB at 1.1 kHz at 100 %) and a little low-mid mud is taken out
+    (−2 dB at 250 Hz); the green line on the graph. Android's equaliser can't tell a voice from the instruments around it,
+    so unlike the Windows version and the Headphone Virtualiser it can't turn those down while someone speaks; start
+    around 50 %.
   - **Treble above 12.5 kHz** (1.2): ISO 226 has no data there, so choose what the treble boost does:
     **Fade the boost to flat** (as before), **Hold the 12.5 kHz boost** up to 20 kHz, or **Continue the
     slope** at the same dB per octave, never past the bass boost or Max boost / cut.

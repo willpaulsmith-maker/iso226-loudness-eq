@@ -10,8 +10,8 @@ android {
         applicationId 'com.willpaulsmith.iso226loudness'
         minSdk 29          // Android 10
         targetSdk 34
-        versionCode 4
-        versionName '1.3'
+        versionCode 5
+        versionName '1.4'
     }
 
     // Two apps from the same code: the standard one, and the car edition (its own app id, so both can be
@@ -27,8 +27,8 @@ android {
         car {
             dimension 'edition'
             applicationIdSuffix '.car'
-            versionCode 2
-            versionName '1.1'
+            versionCode 3
+            versionName '1.2'
             resValue 'string', 'app_name', 'ISO 226 Loudness Car'
             buildConfigField 'boolean', 'CAR', 'true'
         }

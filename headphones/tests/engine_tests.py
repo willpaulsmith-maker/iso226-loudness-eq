@@ -111,5 +111,21 @@ x8 = np.stack([pink * (0.3 + 0.1 * k) for k in range(8)], 1)
 y = runmc(8, x8, 'virt=1', 'room=2', 'roompct=100', 'vinyl=1', 'loud=1', 'bass=6')
 check('7.1 whole chain runs clean', not np.isnan(y).any() and np.abs(y).max() <= 0.89126, f'peak {np.abs(y).max():.4f}')
 
+# vocal enhancement (pc_vocal.c, after the pre-gain): a voice-like tone in the middle is lifted, the same tone at one side isn't
+t = np.arange(R * 4) / R
+v = (0.05 * (np.sin(2 * np.pi * 1000 * t) + np.sin(2 * np.pi * 3000 * t))).astype(np.float32)
+mid = np.stack([v, v], 1)
+y0, y1 = run(mid, 'virt=0'), run(mid, 'virt=0', 'vocal=100')
+g = bands(y1[R:, 0], [1000, 3000]) - bands(y0[R:, 0], [1000, 3000])
+check('vocal 100 %: a voice in the middle is lifted', 8 < g[0] < 11 and 10 < g[1] < 13.5, ' '.join(f'{d:+.1f}' for d in g) + ' dB at 1 and 3 kHz')
+check('vocal 0 %: bit-exact', np.array_equal(run(mid, 'virt=0', 'vocal=0'), y0), 'vocal=0')
+side = np.stack([v, v * 0], 1)
+y0, y1 = run(side, 'virt=0'), run(side, 'virt=0', 'vocal=100')
+g = bands(y1[R:, 0], [1000, 3000]) - bands(y0[R:, 0], [1000, 3000])
+check('vocal 100 %: sound at one side only left alone', np.all(np.abs(g) < 0.3), ' '.join(f'{d:+.1f}' for d in g) + ' dB')
+y0, y1 = runmc(6, mc(6, [2], v), 'virt=1'), runmc(6, mc(6, [2], v), 'virt=1', 'vocal=100')
+g = bands(y1[R:, 0], [3000])[0] - bands(y0[R:, 0], [3000])[0]
+check('vocal 100 %, 5.1: the centre channel lifted', 10 < g < 13.5, f'{g:+.1f} dB at 3 kHz')
+
 print('ALL PASSED' if fails == 0 else f'{fails} FAILED')
 sys.exit(1 if fails else 0)
