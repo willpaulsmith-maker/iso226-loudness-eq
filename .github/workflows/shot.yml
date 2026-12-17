@@ -1,0 +1,26 @@
+name: Shot
+on:
+  push:
+    branches: [tmp-v30-shot]
+jobs:
+  shot:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          New-Item -Force 'HKLM:\SOFTWARE\ISO226APO' | Out-Null
+          Set-ItemProperty 'HKLM:\SOFTWARE\ISO226APO' VocalEnabled 1 -Type DWord
+          Set-ItemProperty 'HKLM:\SOFTWARE\ISO226APO' VocalAmountPct 70 -Type DWord
+          $p = Start-Process bin\ISO226Loudness_v30.exe -PassThru; Start-Sleep 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public class W { [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int ht,bool r);
+                           [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+          "@
+          $p.Refresh(); [W]::MoveWindow($p.MainWindowHandle, 0, 0, 900, 1060, $true); [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 3
+          $b = New-Object Drawing.Bitmap 900, 1060; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\shot.png")
+          "alive: $(-not $p.HasExited)"
+      - uses: actions/upload-artifact@v4
+        with: { name: shot, path: shot.png }
