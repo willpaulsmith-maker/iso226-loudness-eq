@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
         FILE *fb = fopen(brir, "rb");
         if (!fb) { fprintf(stderr, "no %s\n", brir); return 1; }
         fseek(fb, 0, SEEK_END); long bytes = ftell(fb); fseek(fb, 0, SEEK_SET);
-        float *d = malloc(bytes); fread(d, 1, bytes, fb); fclose(fb);
+        float *d = malloc(bytes); if (fread(d, 1, bytes, fb) != (size_t)bytes) bytes = 0; fclose(fb);
         char err[300];
         clock_t tb = clock();
         if (hp_set_brir(c, d, brirch, (int)(bytes / 4 / brirch), brirrate, err, sizeof err)) { fprintf(stderr, "brir: %s\n", err); return 1; }
