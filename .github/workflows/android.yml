@@ -33,7 +33,13 @@ jobs:
           PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KS" ]; then
-            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            # Stray spaces or line breaks from pasting are ignored.
+            PW=$(printf '%s' "$PW" | tr -d '[:space:]')
+            printf '%s' "$KS" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
+            # Says which part is wrong without showing either value.
+            echo "key file $(stat -c %s "$RUNNER_TEMP/release.jks") bytes, password ${#PW} characters"
+            keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$PW" -alias iso226 >/dev/null \
+              || { echo "::error::The signing secrets don't match each other: re-paste ANDROID_KEYSTORE_PASSWORD"; exit 1; }
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
             echo "signing with the release key"
