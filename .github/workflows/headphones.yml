@@ -32,6 +32,7 @@ jobs:
           sudo apt-get install -y -q python3-numpy >/dev/null
           C=headphones/app/src/main/cpp
           gcc -O2 -Wall -I$C headphones/tests/hptool.c $C/hp_virt.c $C/hp_brir.c $C/pc_loudness.c $C/pc_vocal.c -lm -lpthread -o hptool
+          gcc -O2 -Wall -I$C headphones/tests/drift_test.c $C/hp_drift.c -lm -o drift_test && ./drift_test
           python3 headphones/tests/engine_tests.py ./hptool
           python3 headphones/tests/brir_tests.py ./hptool player/app/src/main/assets/brir/measured-room.wav
       - name: Signing key

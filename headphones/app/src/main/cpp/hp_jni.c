@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "hp_virt.h"
+#include "hp_drift.h"
 
 // The loudness settings travel as an int array in this order (Prefs.loudness() builds it):
 // enabled, listen, ref, strength, limit, extrapolate, keep_level, treble_mode, follow_volume,
@@ -145,4 +146,31 @@ JNIEXPORT jstring JNICALL Java_com_willpaulsmith_hpvirt_Native_setBrir(JNIEnv *e
     (*env)->ReleaseFloatArrayElements(env, data, d, JNI_ABORT);
     if (r == 0) return NULL;
     return (*env)->NewStringUTF(env, err[0] ? err : "unusable file");
+}
+
+// Clock-drift resampler for the output (see hp_drift.h).
+JNIEXPORT jlong JNICALL Java_com_willpaulsmith_hpvirt_Native_driftCreate(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (jlong)(intptr_t)hp_drift_create();
+}
+
+JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_driftFree(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    hp_drift_free((HPDrift *)(intptr_t)h);
+}
+
+JNIEXPORT jint JNICALL Java_com_willpaulsmith_hpvirt_Native_drift(JNIEnv *env, jclass cls, jlong h, jfloatArray in,
+                                                                  jint frames, jdouble ratio, jfloatArray out) {
+    (void)cls;
+    jsize cap = (*env)->GetArrayLength(env, out) / 2;
+    float *i = (*env)->GetPrimitiveArrayCritical(env, in, NULL);
+    if (!i) return 0;
+    int m = 0;
+    float *o = (*env)->GetPrimitiveArrayCritical(env, out, NULL);
+    if (o) {
+        m = hp_drift_run((HPDrift *)(intptr_t)h, i, frames, ratio, o, cap);
+        (*env)->ReleasePrimitiveArrayCritical(env, out, o, 0);
+    }
+    (*env)->ReleasePrimitiveArrayCritical(env, in, i, JNI_ABORT);
+    return m;
 }

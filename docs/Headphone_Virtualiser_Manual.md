@@ -46,6 +46,11 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   (recommended, the default) or **40 ms** (if you still hear dropouts). Bigger blocks keep the sound going when the
   phone is briefly busy, at the cost of a little more delay (about three blocks in all). A change takes effect at
   once.
+- **Clock correction** (1.3.1): the capture runs on the phone's clock and the headphones on their own, and the two
+  never agree exactly (Bluetooth least of all). Before 1.3.1 that slowly emptied the output buffer, giving a dropout
+  every few minutes whatever the block size. Now the output is resampled by a tiny amount (well under 0.1 %,
+  inaudible) to keep the buffer steady, and the status line shows the correction, for example "clock corrected
+  +42 ppm".
 - **Headphone virtualisation**
   - **Virtual speakers in a room**: two speakers 30 degrees either side of you. Each ear hears both, with the
     delay and the shading of the head (a spherical-head model), so the sound sits in front of you rather than

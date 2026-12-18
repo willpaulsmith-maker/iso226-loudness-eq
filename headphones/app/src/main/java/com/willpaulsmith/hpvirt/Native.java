@@ -22,4 +22,9 @@ final class Native {
     static native double bassDb(float db, double f);
     /** The BRIR set (interleaved, ch = 14 HeSuVi / 16 Impulcifer hrir.wav / 4 stereo pair): null, or why not. */
     static native String setBrir(long h, float[] data, int ch, int rate);
+    /** Clock-drift resampler for the stereo output (hp_drift.c). */
+    static native long driftCreate();
+    static native void driftFree(long d);
+    /** frames of interleaved stereo in; returns the frames put in out (about frames x ratio). */
+    static native int drift(long d, float[] in, int frames, double ratio, float[] out);
 }

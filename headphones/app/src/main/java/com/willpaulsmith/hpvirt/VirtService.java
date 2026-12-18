@@ -20,6 +20,7 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
@@ -67,11 +68,27 @@ public class VirtService extends Service {
     }
     private AudioManager.AudioPlaybackCallback playbackCallback;
 
+    /**
+     * Session polls and status updates run on one background thread. A poll reads the audio services' dumps, which is
+     * heavy work in the system's audio server, so it runs every 3 s (and whenever playback starts or stops), not every
+     * second as before.
+     */
+    private HandlerThread bgThread;
+    private volatile Handler bg;
+    private int ticks;   // on bg only
+    private final Runnable pollNow = () -> { sessions.poll(); updateStatus(); };
+
+    private void pollSoon() {
+        Handler b = bg;
+        if (b != null) { b.removeCallbacks(pollNow); b.post(pollNow); }
+    }
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             float v = Prefs.volumeDb(VirtService.this);
             if (Math.abs(v - volDb) >= 0.1f) { volDb = v; push(); }
-            new Thread(() -> { sessions.poll(); updateStatus(); }).start();
+            Handler b = bg;
+            if (b != null) b.post(() -> { if (ticks++ % 3 == 0) sessions.poll(); updateStatus(); });
             main.postDelayed(this, 1000);
         }
     };
@@ -102,11 +119,14 @@ public class VirtService extends Service {
         prefs = Prefs.get(this);
         prefs.registerOnSharedPreferenceChangeListener(prefsChanged);
         sessions = new Sessions(this);
+        bgThread = new HandlerThread("hpv-sessions");
+        bgThread.start();
+        bg = new Handler(bgThread.getLooper());
         running = true;
         start();
         playbackCallback = new AudioManager.AudioPlaybackCallback() {
             @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
-                new Thread(() -> sessions.poll()).start();
+                pollSoon();
             }
         };
         getSystemService(AudioManager.class).registerAudioPlaybackCallback(playbackCallback, main);
@@ -227,18 +247,29 @@ public class VirtService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)   // never capture ourselves
                     .build();
-            int trMin = AudioTrack.getMinBufferSize(fs, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
+            int trMin = AudioTrack.getMinBufferSize(fs, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT) / 8;
+            // What the output buffer should hold just after each write: three blocks (as before: a two-block cushion
+            // plus the block just written), or more if the phone's own minimum is larger. The drift control keeps it
+            // there, and the buffer has room for as much again.
+            final int target = Math.max(3 * frames, trMin + frames);
+            int bufFrames = Math.max(2 * target, Math.max(target + 3 * frames, 2 * trMin));
             track = new AudioTrack.Builder().setAudioAttributes(attr).setAudioFormat(outFmt)
                     .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(Math.max(trMin * 2, frames * 6 * 8))   // 6 blocks
+                    .setBufferSizeInBytes(bufFrames * 8)
                     .build();
-            // a cushion of two blocks of silence first: the phone being briefly busy then doesn't run it dry
-            float[] pad = new float[frames * 2 * 2];
+            float[] pad = new float[(target - frames) * 2];
             track.write(pad, 0, pad.length, AudioTrack.WRITE_BLOCKING);
+            long written = target - frames, headTotal = 0;
+            int lastHead = 0;
             track.play();
+            drift = Native.driftCreate();
+            float[] res = new float[(frames + 64) * 2];
+            double ratio = 1, low = -1, integ = 0, lowNow = Double.MAX_VALUE;
+            long startNs = System.nanoTime(), lastUpd = startNs;
             underruns0 = track.getUnderrunCount();
             outTrack = track;
-            Log.i(TAG, "block " + ms + " ms (" + frames + " frames), output buffer " + track.getBufferSizeInFrames() + " frames");
+            Log.i(TAG, "block " + ms + " ms (" + frames + " frames), output buffer " + track.getBufferSizeInFrames()
+                    + " frames, target fill " + target);
             status = "On";
             float[] in = new float[frames * ch], out = new float[frames * 2];
             int have = 0;   // samples in `in`
@@ -251,7 +282,33 @@ public class VirtService extends Service {
                 for (int k = 0; k < fr * ch; k++)   // the capture carries sound: Sessions uses it to judge what's captured
                     if (in[k] > 1e-4f || in[k] < -1e-4f) { Sessions.heardAt = System.currentTimeMillis(); break; }
                 Native.processMc(engine, in, ch, out, fr);
-                track.write(out, 0, fr * 2, AudioTrack.WRITE_BLOCKING);
+                int m = Native.drift(drift, out, fr, ratio, res);
+                track.write(res, 0, m * 2, AudioTrack.WRITE_BLOCKING);
+                written += m;
+
+                // Clock drift: steer the ratio so that the output buffer's lowest point (just before each write) stays
+                // at the cushion, target - frames. The lowest point, not the average: the capture's blocks and the
+                // mixer's reads slowly slide past each other when the clocks differ, and the dips are what run dry.
+                int h = track.getPlaybackHeadPosition();
+                long dh = (h - lastHead) & 0xFFFFFFFFL;
+                lastHead = h;
+                if (dh > 10L * fs) { headTotal = written - target; low = -1; }     // the position was reset
+                else headTotal += dh;
+                lowNow = Math.min(lowNow, written - m - headTotal);
+                long now = System.nanoTime();
+                double dt = (now - lastUpd) / 1e9;
+                if (dt >= 1) {                                                      // once a second
+                    low = low < 0 ? lowNow : low + (lowNow - low) * 0.2;
+                    lowNow = Double.MAX_VALUE;
+                    lastUpd = now;
+                    if ((now - startNs) / 1e9 > 2) {                                // let it settle first
+                        double e = (low - (target - frames)) / fs;                 // seconds too full (+) or empty (-)
+                        integ = Math.max(-4.8, Math.min(4.8, integ + e * dt));
+                        ratio = 1 - KP * e - KI * integ;
+                        ratio = Math.max(1 - MAX_PPM / 1e6, Math.min(1 + MAX_PPM / 1e6, ratio));
+                        driftPpm = (ratio - 1) * 1e6;
+                    }
+                }
                 int rest = have - fr * ch;   // a partial frame (shouldn't happen): keep it
                 if (rest > 0) System.arraycopy(in, fr * ch, in, 0, rest);
                 have = rest;
@@ -264,12 +321,18 @@ public class VirtService extends Service {
         } finally {
             if (rec != null) { try { rec.stop(); } catch (RuntimeException ignored) { } rec.release(); }
             outTrack = null;
+            if (drift != 0) { Native.driftFree(drift); drift = 0; }
+            driftPpm = 0;
             if (track != null) { try { track.stop(); } catch (RuntimeException ignored) { } track.release(); }
             captureChannels = 0;
         }
     }
 
     private volatile AudioTrack outTrack;
+    private long drift;                       // the drift resampler (audio thread only)
+    static volatile double driftPpm = 0;      // the correction in use, for the status line
+    // The drift control: 20 s to settle, critically damped; at most 3000 ppm (0.05 semitone, inaudible).
+    private static final double KP = 0.05, KI = KP * KP / 4, MAX_PPM = 3000;
     private volatile int underruns0;
 
     private void updateStatus() {
@@ -284,6 +347,8 @@ public class VirtService extends Service {
             try {
                 int u = t.getUnderrunCount() - underruns0;
                 if (u > 0) sb.append(", ").append(u).append(u == 1 ? " dropout" : " dropouts");
+                long ppm = Math.round(driftPpm);
+                if (ppm != 0) sb.append(", clock corrected ").append(ppm > 0 ? "+" : "").append(ppm).append(" ppm");
             } catch (RuntimeException ignored) { }
         }
         sb.append(")");
@@ -316,6 +381,7 @@ public class VirtService extends Service {
         if (worker != null) {
             try { worker.join(1000); } catch (InterruptedException ignored) { }
         }
+        if (bgThread != null) { bg = null; bgThread.quitSafely(); try { bgThread.join(1000); } catch (InterruptedException ignored) { } }
         if (sessions != null) sessions.releaseAll();   // the apps play normally again
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(prefsChanged);
         synchronized (engineLock) { if (engine != 0) { Native.free(engine); engine = 0; } }
