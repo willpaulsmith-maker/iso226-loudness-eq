@@ -50,7 +50,10 @@ The permission survives restarts; it's lost only if you uninstall the app. You c
   never agree exactly (Bluetooth least of all). Before 1.3.1 that slowly emptied the output buffer, giving a dropout
   every few minutes whatever the block size. Now the output is resampled by a tiny amount (well under 0.1 %,
   inaudible) to keep the buffer steady, and the status line shows the correction, for example "clock corrected
-  +42 ppm".
+  +42 ppm". Since 1.3.2 it learns the buffer's normal level in the first 8 seconds after switching on
+  (before that the correction shows nothing), because some phones and outputs hold extra sound after the app's
+  buffer; 1.3.1 mistook that for drift and sat at -3000 ppm. A steady few tens of ppm is normal, a few hundred with
+  Bluetooth.
 - **Headphone virtualisation**
   - **Virtual speakers in a room**: two speakers 30 degrees either side of you. Each ear hears both, with the
     delay and the shading of the head (a spherical-head model), so the sound sits in front of you rather than

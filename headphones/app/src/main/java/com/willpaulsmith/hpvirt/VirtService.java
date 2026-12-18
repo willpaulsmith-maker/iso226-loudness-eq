@@ -264,8 +264,9 @@ public class VirtService extends Service {
             track.play();
             drift = Native.driftCreate();
             float[] res = new float[(frames + 64) * 2];
-            double ratio = 1, low = -1, integ = 0, lowNow = Double.MAX_VALUE;
-            long startNs = System.nanoTime(), lastUpd = startNs;
+            double ratio = 1, low = -1, integ = 0, lowNow = Double.MAX_VALUE, base = -1, baseSum = 0;
+            int baseN = 0, lastUnder = track.getUnderrunCount();
+            long startNs = System.nanoTime(), lastUpd = startNs, learnFrom = startNs + 3_000_000_000L;
             underruns0 = track.getUnderrunCount();
             outTrack = track;
             Log.i(TAG, "block " + ms + " ms (" + frames + " frames), output buffer " + track.getBufferSizeInFrames()
@@ -287,22 +288,37 @@ public class VirtService extends Service {
                 written += m;
 
                 // Clock drift: steer the ratio so that the output buffer's lowest point (just before each write) stays
-                // at the cushion, target - frames. The lowest point, not the average: the capture's blocks and the
+                // where it settled after starting. The lowest point, not the average: the capture's blocks and the
                 // mixer's reads slowly slide past each other when the clocks differ, and the dips are what run dry.
                 int h = track.getPlaybackHeadPosition();
                 long dh = (h - lastHead) & 0xFFFFFFFFL;
                 lastHead = h;
-                if (dh > 10L * fs) { headTotal = written - target; low = -1; }     // the position was reset
+                if (dh > 10L * fs) { headTotal = written - target; low = -1; base = -1; baseSum = 0; baseN = 0; }   // reset
                 else headTotal += dh;
                 lowNow = Math.min(lowNow, written - m - headTotal);
                 long now = System.nanoTime();
                 double dt = (now - lastUpd) / 1e9;
                 if (dt >= 1) {                                                      // once a second
-                    low = low < 0 ? lowNow : low + (lowNow - low) * 0.2;
+                    double lowSec = lowNow;
+                    low = low < 0 ? lowSec : low + (lowSec - low) * 0.2;
                     lowNow = Double.MAX_VALUE;
                     lastUpd = now;
-                    if ((now - startNs) / 1e9 > 2) {                                // let it settle first
-                        double e = (low - (target - frames)) / fs;                 // seconds too full (+) or empty (-)
+                    // "Written minus played" also counts audio held after this buffer (Android's mixer, the output
+                    // device, a Bluetooth link). That part is a fixed size but differs between phones and outputs,
+                    // so the level to hold is learnt: the lowest points from 3 to 8 s after starting.
+                    int under = track.getUnderrunCount();
+                    if (under != lastUnder) {                                      // ran dry: learn the level again
+                        lastUnder = under;
+                        base = -1; baseSum = 0; baseN = 0; integ = 0; ratio = 1; low = -1;
+                        learnFrom = now + 2_000_000_000L;
+                    }
+                    if (base < 0) {
+                        if (now >= learnFrom) { baseSum += lowSec; baseN++; }          // the raw lows, not the smoothed
+                        // Hold it half a block higher than learnt: a little more room for the dips.
+                        if (baseN >= 5) { low = baseSum / baseN; base = low + frames * 0.5; }
+                        driftPpm = 0;
+                    } else {
+                        double e = (low - base) / fs;                              // seconds too full (+) or empty (-)
                         integ = Math.max(-4.8, Math.min(4.8, integ + e * dt));
                         ratio = 1 - KP * e - KI * integ;
                         ratio = Math.max(1 - MAX_PPM / 1e6, Math.min(1 + MAX_PPM / 1e6, ratio));
