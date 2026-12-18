@@ -53,7 +53,7 @@ jobs:
           name: ISO226Loudness-Android
           path: out/*.apk
       - name: Commit the APK to bin/ (as the Windows exes are kept)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/android'
+        if: github.ref == 'refs/heads/android'   # pushes and manual runs
         run: |
           git pull --rebase -q origin android
           cp out/ISO226Loudness-Android.apk out/ISO226Loudness-Android-Car.apk bin/

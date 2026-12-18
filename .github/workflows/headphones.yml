@@ -61,7 +61,7 @@ jobs:
           name: HeadphoneVirtualiser-Android
           path: out/HeadphoneVirtualiser-Android.apk
       - name: Commit the APK to bin/
-        if: github.event_name == 'push' && github.ref == 'refs/heads/android'
+        if: github.ref == 'refs/heads/android'   # pushes and manual runs
         run: |
           git pull --rebase -q origin android
           cp out/HeadphoneVirtualiser-Android.apk bin/HeadphoneVirtualiser-Android.apk
