@@ -329,6 +329,7 @@ public class VirtService extends Service {
                 if (rest > 0) System.arraycopy(in, fr * ch, in, 0, rest);
                 have = rest;
                 if (ch > 2 && Native.surroundSeen(engine)) surroundUntil = System.currentTimeMillis() + 3000;
+                upmixState = Native.upmixState(engine);
             }
         } catch (Throwable t) {
             Log.e(TAG, "audio thread", t);
@@ -338,6 +339,7 @@ public class VirtService extends Service {
             if (rec != null) { try { rec.stop(); } catch (RuntimeException ignored) { } rec.release(); }
             outTrack = null;
             if (drift != 0) { Native.driftFree(drift); drift = 0; }
+            upmixState = 0;
             driftPpm = 0;
             if (track != null) { try { track.stop(); } catch (RuntimeException ignored) { } track.release(); }
             captureChannels = 0;
@@ -347,6 +349,7 @@ public class VirtService extends Service {
     private volatile AudioTrack outTrack;
     private long drift;                       // the drift resampler (audio thread only)
     static volatile double driftPpm = 0;      // the correction in use, for the status line
+    static volatile int upmixState = 0;       // Native.upmixState, for the status line and the settings
     // The drift control: 20 s to settle, critically damped; at most 3000 ppm (0.05 semitone, inaudible).
     private static final double KP = 0.05, KI = KP * KP / 4, MAX_PPM = 3000;
     private volatile int underruns0;
@@ -357,6 +360,7 @@ public class VirtService extends Service {
         int ch = captureChannels;
         sb.append(ch == 8 ? " (7.1 capture" : ch == 6 ? " (5.1 capture" : " (stereo capture");
         sb.append(ch > 2 && System.currentTimeMillis() < surroundUntil ? ", surround sound playing" : "");
+        if (upmixState == 1) sb.append(", stereo upmixed to 5.1");
         sb.append(", ").append(Prefs.blockMs(this)).append(" ms blocks");
         AudioTrack t = outTrack;
         if (t != null) {

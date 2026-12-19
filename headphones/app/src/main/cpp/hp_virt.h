@@ -42,6 +42,10 @@ typedef struct {
                          // boosts that follow, so the final limiter rarely has to act)
     int vocal_pct;       // vocal enhancement, 0..100 % (0 = off): voices lifted, the rest ducked under them, right after
                          // the pre-gain (pc_vocal.c, Surround Player's)
+    int upmix;           // stereo upmix with virtualisation on: 0 off, 1 Music, 2 Movies & TV, 3 Wide (hp_upmix.h). Stereo
+                         // in, or a 5.1 / 7.1 stream carrying only front left / right for 1 s, becomes 5.1 (faded in
+                         // and out over 43 ms when real surround comes and goes). Adds 2048 samples of latency (4096
+                         // above 50 kHz) while it runs.
 } HPSettings;
 
 typedef struct HPChain HPChain;
@@ -63,6 +67,9 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
 uint64_t hp_default_mask(int nch);
 // Whether anything but the front pair carried sound since the last call (real surround content).
 int hp_surround_seen(HPChain *c);
+// The upmix now: 0 not running (off, or virtualisation off), 1 upmixing stereo, 2 on but the content is surround,
+// which passes through as it is.
+int hp_upmix_state(HPChain *c);
 // Output peak since the last call (linear), and whether the limiter acted.
 float hp_peak(HPChain *c, int *limited);
 

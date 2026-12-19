@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
     // sound
     private LinearLayout col;
     private GraphView graph;
+    private View npUpmix;
     private View followGroup, fixedGroup, virtGroup, loudGroup, vinylGroup, vocalGroup, sizeGroup, brirGroup, npSize;
     private TextView followInfo, brirInfo;
 
@@ -228,6 +229,17 @@ public class MainActivity extends Activity {
         room.setOrientation(LinearLayout.HORIZONTAL);
         npSize = room;
         room.setVisibility(prefs.getInt(Prefs.MODEL, 0) == 0 ? View.VISIBLE : View.GONE);
+        // the stereo upmix: shown while a stereo track plays with the virtualiser on
+        LinearLayout up = new LinearLayout(this);
+        up.setOrientation(LinearLayout.VERTICAL);
+        TextView upl = new TextView(this);
+        upl.setText("Stereo upmix to 5.1");
+        up.addView(upl);
+        RadioGroup upr = radio(up, Prefs.UPMIX, 0, "Off", "Music", "Movies", "Wide");
+        upr.setOrientation(LinearLayout.HORIZONTAL);
+        v.addView(up);
+        npUpmix = up;
+        up.setVisibility(View.GONE);
         listen((s, k) -> {   // the size only means something for the modelled room
             if (Prefs.MODEL.equals(k)) handler.post(() -> npSize.setVisibility(prefs.getInt(Prefs.MODEL, 0) == 0 ? View.VISIBLE : View.GONE));
         });
@@ -263,7 +275,10 @@ public class MainActivity extends Activity {
         if (a != null && a != shownArt) { shownArt = a; artView.setImageBitmap(a); }
         String f = s.format();
         boolean virt = prefs.getBoolean(Prefs.VIRT, true);
-        String how = !virt ? "virtualiser off" : (s.surround() ? "each channel a speaker in the room" : "virtual speakers")
+        int ch = s.channels();
+        npUpmix.setVisibility(virt && ch > 0 && ch <= 2 ? View.VISIBLE : View.GONE);
+        String how = !virt ? "virtualiser off" : s.upmixState() == 1 ? "stereo upmixed to 5.1, each channel a speaker"
+                : (s.surround() ? "each channel a speaker in the room" : "virtual speakers")
                 + (prefs.getInt(Prefs.MODEL, 0) == 1 ? " (measured room, BRIR)" : "");
         npFormat.setText((f.isEmpty() ? "" : f + " · " + how) + "\n" + s.diag());
         long d = s.duration(), p = s.position();
@@ -488,6 +503,17 @@ public class MainActivity extends Activity {
         addSlider(vg, "Room level", Prefs.ROOM_PCT, 70, 0, 100, v -> v == 0 ? "none (speakers only)" : v + " %");
         note(vg, "Stereo comes from two speakers 30 degrees either side; 5.1 and 7.1 files put each channel on its own speaker "
                 + "around you. Off: plain stereo (surround files are mixed down to stereo). For headphones, not speakers.");
+        TextView ul = new TextView(this);
+        ul.setText("Stereo upmix");
+        ul.setTypeface(Typeface.DEFAULT_BOLD);
+        ul.setPadding(0, (int) (10 * dp), 0, 0);
+        vg.addView(ul);
+        radio(vg, Prefs.UPMIX, 0, "Off", "Music", "Movies & TV", "Wide");
+        note(vg, "Spreads stereo tracks over 5.1 virtual speakers, as Surround Player's upmix does: what is in the middle "
+                + "(voices) goes to the centre speaker, the room sound and anything out of phase to the rear pair, and the rest "
+                + "and the bass stay in the front pair. Music keeps the centre light and the rears gentle; Movies & TV puts "
+                + "voices firmly in the centre; Wide opens everything out. 5.1 and 7.1 files play as they are. The Playing "
+                + "tab shows it while a stereo track plays.");
         virtGroup = vg;
         virt.setOnCheckedChangeListener((v, c) -> { if (!syncing) prefs.edit().putBoolean(Prefs.VIRT, c).apply(); showGroups(); });
         listen((s, k) -> {

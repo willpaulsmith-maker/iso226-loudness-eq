@@ -1,5 +1,6 @@
 // Headphone virtualiser (see hp_virt.h for the chain and the model).
 #include "hp_virt.h"
+#include "hp_upmix.h"
 #include "hp_brir.h"
 #include "pc_vocal.h"
 
@@ -732,6 +733,14 @@ struct HPChain {
     float peak;
     int limited;
     int surround_seen;      // sound on a channel other than front left / right since the last hp_surround_seen()
+    // stereo upmix (hp_upmix.c)
+    HPUpmix *up;
+    int up_mode, up_virt;   // applied settings
+    int up_on;              // the upmixer is running (reset when it stops)
+    int up_state;           // for hp_upmix_state
+    float up_w;             // weight of the upmix against the input (multichannel input carrying stereo), ramped
+    long front_only;        // samples since anything sounded outside front left / right
+    float stereo[SUB * 2], up6[SUB * 6], q[SUB * 16];
     BrirSet *brir;          // the BRIR set (under lock; designs hold a reference while they use it)
 };
 
@@ -748,6 +757,8 @@ HPChain *hp_create(int rate) {
     c->vinyl = pc_loud_create((int)c->fs);
     c->loud = pc_loud_create((int)c->fs);
     c->vocal = pc_vocal_create((int)c->fs);
+    c->up = hp_upmix_create((int)c->fs);
+    c->front_only = (long)c->fs;          // stereo until something sounds outside the front pair
     HPSettings off = {0, 1, 70, 0, 0, 1};
     c->mask = 0x3;
     c->nch = 2;
@@ -765,6 +776,7 @@ void hp_free(HPChain *c) {
     pc_loud_free(&c->vinyl);
     pc_loud_free(&c->loud);
     pc_vocal_free(&c->vocal);
+    hp_upmix_free(c->up);
     virt_free(c->v);
     virt_free(c->vnext);
     virt_free(c->pend_virt);
@@ -824,6 +836,10 @@ static void apply_pending(HPChain *c) {
         c->pre_want = pd == pd ? powf(10.0f, pd / 20.0f) : 1.0f;
         int vp = c->pend.vocal_pct;
         c->voc_amt = vp <= 0 ? 0.0f : vp >= 100 ? 1.0f : vp / 100.0f;
+        int um = c->pend.upmix;
+        c->up_mode = um >= HP_UPMIX_MUSIC && um <= HP_UPMIX_WIDE ? um : 0;
+        c->up_virt = c->pend.virt != 0;
+        if (c->up_mode) hp_upmix_mode(c->up, c->up_mode);
     }
     if (c->pend_virt && !c->vnext) {   // start a crossfade to the new design
         c->vnext = c->pend_virt;
@@ -859,8 +875,15 @@ static void relayout(HPChain *c, int nch, uint64_t mask) {
 void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *out, int frames) {
     if (!c || frames <= 0 || nch < 1 || nch > 16) return;
     if (!mask) mask = hp_default_mask(nch);
-    if (nch != c->nch || mask != c->mask) relayout(c, nch, mask);
     apply_pending(c);
+    // The upmix needs a 5.1 layout behind it: stereo (or mono) in becomes 5.1; 5.1 / 7.1 in keeps its layout and the
+    // upmix replaces the stream's channels while it carries only front left / right.
+    int want = c->up_mode && c->up_virt && c->up && (nch <= 2 || ((nch == 6 || nch == 8) && (mask & 0x3F) == 0x3F));
+    int vn = want && nch <= 2 ? 6 : nch;
+    uint64_t vmask = want && nch <= 2 ? hp_default_mask(6) : mask;
+    if (vn != c->nch || vmask != c->mask) relayout(c, vn, vmask);
+    if (!want && c->up_on) { hp_upmix_reset(c->up); c->up_on = 0; c->up_w = 0; }
+    c->up_state = 0;
     for (int off = 0; off < frames; off += SUB) {
         int n = frames - off < SUB ? frames - off : SUB;
         float *p = c->scratch;
@@ -881,13 +904,45 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
         }
         float *o = out + 2 * off;
         // surround content? (anything outside front left / right)
-        if (!c->surround_seen && nch > 2)
-            for (int i = 0; i < n * nch && !c->surround_seen; i++)
-                if (i % nch >= 2 && fabsf(p[i]) > 1e-4f) c->surround_seen = 1;
+        int other = 0;
+        if (nch > 2)
+            for (int i = 0; i < n * nch && !other; i++)
+                if (i % nch >= 2 && fabsf(p[i]) > 1e-4f) other = 1;
+        if (other) c->surround_seen = 1;
+        c->front_only = other ? 0 : c->front_only + n;
+        // 0c. stereo upmix
+        if (want) {
+            float *st = c->stereo, *u6 = c->up6;
+            for (int i = 0; i < n; i++) {
+                st[2 * i] = p[nch * i];
+                st[2 * i + 1] = nch == 1 ? p[i] : p[nch * i + 1];
+            }
+            hp_upmix_run(c->up, st, n, u6);
+            c->up_on = 1;
+            if (nch <= 2) {
+                memcpy(c->q, u6, sizeof(float) * 6 * n);
+                c->up_w = 1;
+            } else {
+                // a 5.1 / 7.1 stream: the upmix while it carries stereo (front left / right only for 1 s), the
+                // stream itself once anything else sounds; crossfaded over 2048 samples
+                float target = c->front_only >= (long)c->fs ? 1.0f : 0.0f, step = 1.0f / 2048;
+                float *q = c->q;
+                for (int i = 0; i < n; i++) {
+                    c->up_w += c->up_w < target ? fminf(step, target - c->up_w) : -fminf(step, c->up_w - target);
+                    float w = c->up_w;
+                    for (int k = 0; k < nch; k++) {
+                        float x = p[nch * i + k];
+                        q[nch * i + k] = k < 6 ? x + w * (u6[6 * i + k] - x) : (1 - w) * x;
+                    }
+                }
+            }
+            p = c->q;
+            c->up_state = c->up_w > 0.5f ? 1 : 2;
+        }
         // 1. Vinyl feel (pc_loud ramps it in and out, and is a bit-exact bypass while off)
         {
             void *d[1] = {p};
-            pc_loud_process(c->vinyl, d, n, nch, PC_LOUD_FLT, mask);
+            pc_loud_process(c->vinyl, d, n, vn, PC_LOUD_FLT, vmask);
         }
         // 2. bass shelf, ramped 0.1 dB per sub-block
         if (c->bass_now != c->bass_want) {
@@ -897,16 +952,16 @@ void hp_process_mc(HPChain *c, const float *in, int nch, uint64_t mask, float *o
         }
         if (c->bass_now != 0.0f)
             for (int i = 0; i < n; i++)
-                for (int k = 0; k < nch && k <= MAXSPK; k++) p[nch * i + k] = (float)bq_run(&c->bass, c->bz[k], p[nch * i + k]);
+                for (int k = 0; k < vn && k <= MAXSPK; k++) p[vn * i + k] = (float)bq_run(&c->bass, c->bz[k], p[vn * i + k]);
         // 3. virtualiser (or the downmix), crossfading to a new design
         for (int i = 0; i < n; i++) {
             float l, r;
-            const float *x = p + nch * i;
-            virt_run(c->v, x, nch, &l, &r);
+            const float *x = p + vn * i;
+            virt_run(c->v, x, vn, &l, &r);
             if (c->vnext) {
                 float l2, r2, t = (float)c->fade / FADE;
                 int ready = c->vnext->prime == 0;   // a convolution's first block is still silence
-                virt_run(c->vnext, x, nch, &l2, &r2);
+                virt_run(c->vnext, x, vn, &l2, &r2);
                 l += t * (l2 - l);
                 r += t * (r2 - r);
                 if (ready && ++c->fade >= FADE) {
@@ -982,6 +1037,8 @@ float hp_peak(HPChain *c, int *limited) {
     c->limited = 0;
     return p;
 }
+
+int hp_upmix_state(HPChain *c) { return c ? c->up_state : 0; }
 
 int hp_surround_seen(HPChain *c) {
     int s = c->surround_seen;

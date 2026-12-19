@@ -49,6 +49,8 @@ final class PlayerEngine {
     private long mask = 0;
     volatile String format = "";
     volatile boolean surround = false;
+    volatile int upmixState = 0;          // Native.upmixState, for the Playing tab
+    int channelsNow() { return channels; }
     volatile String decoder = "";          // "Android" or "FFmpeg"
 
     private volatile long engine = 0;
@@ -84,6 +86,7 @@ final class PlayerEngine {
         baseUs = Math.max(0, startMs) * 1000;
         durationUs = t.durationMs * 1000;
         surround = false;
+        upmixState = 0;
         format = "";
         decoder = "";
         framesIn = 0;
@@ -372,6 +375,7 @@ final class PlayerEngine {
         Native.processLayout(engine, fin, channels, mask, fout, frames);
         for (int k = 0; k < frames * 2; k++) po = Math.max(po, Math.abs(fout[k]));
         if (channels > 2 && Native.surroundSeen(engine)) surround = true;
+        upmixState = Native.upmixState(engine);
         peakIn = Math.max(peakIn * 0.9f, pi);
         peakOut = Math.max(peakOut * 0.9f, po);
         framesIn += frames;

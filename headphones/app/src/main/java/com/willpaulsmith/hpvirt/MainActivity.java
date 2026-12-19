@@ -45,6 +45,8 @@ public class MainActivity extends Activity {
     private long startingUntil = 0;   // the switch stays on while the service starts
     private TextView status, setupText, followInfo;
     private Button grantRecord;
+    private RadioGroup upmixRadio;
+    private TextView upmixNow;
     private View setupGroup, followGroup, fixedGroup, vinylGroup, vocalGroup, loudGroup, virtGroup, sizeGroup, brirGroup;
     private TextView brirInfo;
     private GraphView graph;
@@ -211,6 +213,21 @@ public class MainActivity extends Activity {
         addSlider(vg, "Room level", Prefs.ROOM_PCT, 70, 0, 100, v -> v == 0 ? "none (speakers only)" : v + " %");
         note(vg, "Two speakers 30 degrees either side of you (5.1 and 7.1: each channel its own speaker), with the room's "
                 + "reflections and reverb. Room level 0 keeps just the speakers (a natural crossfeed).");
+        TextView ul = new TextView(this);
+        ul.setText("Stereo upmix");
+        ul.setTypeface(Typeface.DEFAULT_BOLD);
+        ul.setPadding(0, (int) (10 * dp), 0, 0);
+        vg.addView(ul);
+        upmixRadio = radio(vg, Prefs.UPMIX, 0, "Off", "Music", "Movies & TV", "Wide");
+        upmixNow = new TextView(this);
+        upmixNow.setTextSize(13);
+        vg.addView(upmixNow);
+        note(vg, "Spreads stereo over 5.1 virtual speakers, as Surround Player's upmix does: what is in the middle (voices) "
+                + "goes to the centre speaker, the room sound and anything out of phase to the rear pair, and the rest and the "
+                + "bass stay in the front pair. Music keeps the centre light and the rears gentle; Movies & TV puts voices "
+                + "firmly in the centre; Wide opens everything out. It only acts on stereo: a 5.1 or 7.1 film plays as it is, "
+                + "and a 5.1 capture that only carries stereo is upmixed after a second, then handed back as soon as real "
+                + "surround sound starts. Adds about 43 ms of delay while it runs.");
         virtGroup = vg;
         virt.setOnCheckedChangeListener((v, c) -> { prefs.edit().putBoolean(Prefs.VIRT, c).apply(); show(); });
 
@@ -433,6 +450,15 @@ public class MainActivity extends Activity {
                     -vol, Prefs.listenNow(this)));
         }
         graph.update(Prefs.loudness(this), prefs.getInt(Prefs.BASS, 0), vol);
+        // the upmix: what it is doing now; while surround content plays there is nothing to upmix
+        int um = prefs.getInt(Prefs.UPMIX, 0), us = VirtService.upmixState;
+        boolean surround = VirtService.running && um > 0 && us == 2;
+        for (int i = 0; i < upmixRadio.getChildCount(); i++) upmixRadio.getChildAt(i).setEnabled(!surround);
+        upmixNow.setText(!VirtService.running || um == 0 ? ""
+                : us == 1 ? "Now: upmixing stereo to 5.1"
+                : surround ? "Now: this is already surround sound, so nothing is upmixed. Your choice comes back with stereo."
+                : "Now: waiting for stereo");
+        upmixNow.setVisibility(upmixNow.getText().length() > 0 ? View.VISIBLE : View.GONE);
     }
 
     private void show() {
@@ -485,7 +511,7 @@ public class MainActivity extends Activity {
         return s;
     }
 
-    private void radio(LinearLayout parent, String key, int def, String... names) {
+    private RadioGroup radio(LinearLayout parent, String key, int def, String... names) {
         RadioGroup g = new RadioGroup(this);
         int[] ids = new int[names.length];
         for (int i = 0; i < names.length; ++i) {
@@ -501,6 +527,7 @@ public class MainActivity extends Activity {
             if (Prefs.MODEL.equals(key)) show(); else refresh();
         });
         parent.addView(g);
+        return g;
     }
 
     private void addSlider(LinearLayout parent, String label, String key, int def, int min, int max, IntFunction<String> fmt) {

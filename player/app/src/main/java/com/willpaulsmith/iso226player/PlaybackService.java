@@ -162,6 +162,8 @@ public class PlaybackService extends Service {
     long duration() { return engine.durationUs / 1000; }
     String format() { return engine.format; }
     boolean surround() { return engine.surround; }
+    int upmixState() { return engine.upmixState; }
+    int channels() { return engine.channelsNow(); }
     String diag() { return engine.diag(); }
 
     // starting a track waits for the previous one's decoder to stop: never on the screen's thread

@@ -52,6 +52,13 @@ diagnostics (decoded and played time, input and output level) to help if somethi
     12 dB at 100 %, and everything else is turned down by up to 14 dB in the same range while someone speaks or sings. It looks
     for the voice in the centre channel (films) and in the middle between left and right (most music), so a snare or a solo
     there comes up too; sound at one side only is left alone. It comes right after the pre-gain. 0 % does nothing.
+  - **Stereo upmix** (1.7.0): Off, Music, Movies & TV or Wide, with virtualisation on. It spreads stereo over 5.1 virtual
+    speakers, as Surround Player's upmix does (the same presets; our own engine, hp_upmix.c): what is in the middle
+    (voices) goes to the centre speaker, the room sound and anything out of phase to the rear pair (with a delay and a
+    high-cut), and the rest and the bass stay in the front pair. Music keeps the centre light and the rears gentle; Movies
+    & TV puts voices firmly in the centre; Wide opens everything out. Surround content plays as it is. It is also on the Playing
+    tab, under the room, while a stereo track plays; the line under the format then says "stereo upmixed to 5.1". Adds about
+    43 ms of delay while it runs.
   - **Bass**: −12 to +12 dB at 100 Hz.
   - **Loudness (ISO 226)**: on or off, and **Adapt to the volume**: on, the listening level follows the volume buttons
     (set the level your headphones play at full volume); off, a fixed listening level. Reference level, strength, max

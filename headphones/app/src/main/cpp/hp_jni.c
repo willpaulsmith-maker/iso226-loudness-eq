@@ -44,14 +44,14 @@ JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_free(JNIEnv *env, jc
     hp_free((HPChain *)(intptr_t)h);
 }
 
-// hp: virt, room, room_pct, bass (dB) [, model (0 modelled, 1 BRIR), brir_eq [, pre-gain dB (-12..0)]]
+// hp: virt, room, room_pct, bass (dB) [, model (0 modelled, 1 BRIR), brir_eq [, pre-gain dB (-12..0) [, vocal % [, upmix]]]]
 JNIEXPORT void JNICALL Java_com_willpaulsmith_hpvirt_Native_set(JNIEnv *env, jclass cls, jlong h, jintArray hp,
                                                                 jintArray loud, jfloat vol) {
     (void)cls;
-    jint v[8] = {0, 1, 70, 0, 0, 1, 0, 0};
+    jint v[9] = {0, 1, 70, 0, 0, 1, 0, 0, 0};
     jsize n = (*env)->GetArrayLength(env, hp);
-    (*env)->GetIntArrayRegion(env, hp, 0, n < 8 ? n : 8, v);
-    HPSettings s = {v[0], v[1], v[2], (float)v[3], v[4], v[5], (float)v[6], v[7]};
+    (*env)->GetIntArrayRegion(env, hp, 0, n < 9 ? n : 9, v);
+    HPSettings s = {v[0], v[1], v[2], (float)v[3], v[4], v[5], (float)v[6], v[7], v[8]};
     PCLoudness l;
     to_loud(env, loud, vol, &l);
     hp_set((HPChain *)(intptr_t)h, &s, &l);
@@ -173,4 +173,10 @@ JNIEXPORT jint JNICALL Java_com_willpaulsmith_hpvirt_Native_drift(JNIEnv *env, j
     }
     (*env)->ReleasePrimitiveArrayCritical(env, in, i, JNI_ABORT);
     return m;
+}
+
+// 0 not running, 1 upmixing stereo, 2 on but the content is surround (hp_upmix_state).
+JNIEXPORT jint JNICALL Java_com_willpaulsmith_hpvirt_Native_upmixState(JNIEnv *env, jclass cls, jlong h) {
+    (void)env; (void)cls;
+    return hp_upmix_state((HPChain *)(intptr_t)h);
 }
